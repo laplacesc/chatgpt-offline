@@ -1,0 +1,93 @@
+name: Windows Portable CI & Release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-package:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Setup Rust toolchain (x64 + arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install UI dependencies & build frontend
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Rust workspace tests (x64)
+        run: cargo test --workspace --locked
+
+      - name: Build portable Windows x64 executable
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Build portable Windows arm64 executable
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml --target aarch64-pc-windows-msvc
+
+      - name: Assemble portable ZIP packages & SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          foreach ($item in @(
+            @{ Arch = 'x64'; Target = 'x86_64-pc-windows-msvc' },
+            @{ Arch = 'arm64'; Target = 'aarch64-pc-windows-msvc' }
+          )) {
+            $stage = Join-Path dist ("ChatGPT-Offline-portable-win-" + $item.Arch)
+            New-Item -ItemType Directory -Force -Path (Join-Path $stage 'pkg') | Out-Null
+            Copy-Item ("target/" + $item.Target + "/release/ChatGPT-Offline.exe") (Join-Path $stage 'ChatGPT-Offline.exe')
+            if (Test-Path 'pkg/ChatGPT-License.xml') {
+              Copy-Item 'pkg/ChatGPT-License.xml' (Join-Path $stage 'pkg/ChatGPT-License.xml')
+            }
+            Copy-Item 'README.md' (Join-Path $stage 'README.md')
+            Copy-Item 'LICENSE' (Join-Path $stage 'LICENSE')
+            $zipPath = Join-Path dist ("ChatGPT-Offline-portable-win-" + $item.Arch + ".zip")
+            Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -Force
+          }
+
+          Get-ChildItem dist/*.zip | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload portable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-offline-portable-windows
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
