@@ -4,6 +4,8 @@
 
 无需安装、无需配置 PowerShell 执行策略，解压即可放进 U 盘或内网共享目录直接运行；同时保留完整的命令行（CLI）模式，方便静默部署与自动化运维。
 
+> **相关项目**：需要 **Claude Desktop** 同款便携离线安装器？欢迎查看姊妹项目 [**Claude Offline**](https://github.com/laplacesc/claude-desktop-offline) —— 同样基于 Tauri 2 + Rust 原生 WinRT/Win32 架构的绿色单文件 Claude Desktop 离线安装、官方包下载、跨盘迁移与卸载清理工具（支持 `CoworkVMService` 管理与 Anthropic EV 签名校验）。
+
 ---
 
 ## 核心特性
