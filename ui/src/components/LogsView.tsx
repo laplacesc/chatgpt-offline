@@ -121,8 +121,8 @@ export const LogsView: React.FC<Props> = ({
         </div>
 
         {/* Right: Content & filters */}
-        <div className="col-span-8 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-950 text-zinc-100 flex flex-col min-h-0 overflow-hidden">
-          <div className="px-3 py-2 border-b border-zinc-800 flex items-center justify-between gap-2 bg-zinc-900/80">
+        <div className="col-span-8 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-zinc-800 dark:text-zinc-100 flex flex-col min-h-0 overflow-hidden">
+          <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 bg-zinc-50/90 dark:bg-zinc-900/80">
             <div className="flex items-center gap-1">
               {(["ALL", "INFO", "WARN", "ERROR"] as const).map((lvl) => (
                 <button
@@ -132,7 +132,7 @@ export const LogsView: React.FC<Props> = ({
                   className={`px-2 py-0.5 rounded text-[10px] font-mono-tech cursor-pointer ${
                     levelFilter === lvl
                       ? "bg-[#10A37F] text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
                   }`}
                 >
                   {lvl === "ALL" ? dict.logsFilterAll : lvl}
@@ -145,12 +145,12 @@ export const LogsView: React.FC<Props> = ({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={dict.logsSearch}
-                className="px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 placeholder-zinc-500 w-36 focus:outline-none focus:border-[#10A37F]"
+                className="px-2 py-0.5 rounded bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px] text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 dark:placeholder-zinc-500 w-36 focus:outline-none focus:border-[#10A37F]"
               />
               <button
                 type="button"
                 onClick={handleCopy}
-                className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300 cursor-pointer"
+                className="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
               >
                 {copied ? dict.logsCopied : dict.logsCopy}
               </button>
@@ -159,17 +159,17 @@ export const LogsView: React.FC<Props> = ({
 
           <div className="flex-1 overflow-y-auto p-3 font-mono-tech text-[11px] leading-relaxed space-y-0.5 select-text">
             {filteredLines.length === 0 ? (
-              <div className="text-zinc-500">{dict.logsEmpty}</div>
+              <div className="text-zinc-400 dark:text-zinc-500">{dict.logsEmpty}</div>
             ) : (
               filteredLines.map((line, idx) => (
                 <div
                   key={idx}
                   className={
                     line.includes("[ERROR]")
-                      ? "text-red-400"
+                      ? "text-red-600 dark:text-red-400"
                       : line.includes("[WARN]")
-                      ? "text-amber-300"
-                      : "text-zinc-300"
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-zinc-700 dark:text-zinc-300"
                   }
                 >
                   {line}

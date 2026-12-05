@@ -177,7 +177,7 @@ export const UninstallView: React.FC<Props> = ({
 
       {/* Stepper output / result */}
       {steps.length > 0 && (
-        <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-950 text-zinc-200 font-mono-tech text-[11px] p-2.5 max-h-24 overflow-y-auto space-y-0.5">
+        <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-200 font-mono-tech text-[11px] p-2.5 max-h-24 overflow-y-auto space-y-0.5">
           {steps.map((s, idx) => (
             <div key={idx}>
               [{s.step}/{s.total_steps} {s.phase}] {s.message}

@@ -514,7 +514,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chatgpt-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "chatgpt-offline"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chatgpt-core",
  "chatgpt-win",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "chatgpt-win"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chatgpt-core",
  "serde",
