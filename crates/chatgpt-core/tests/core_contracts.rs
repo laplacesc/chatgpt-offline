@@ -394,27 +394,32 @@ fn unrounded_disk_threshold_rejects_2_96_gib() {
 #[test]
 fn read_only_portable_fallback_and_logger_none_when_blocked() {
     let tmp = TempDir::new().unwrap();
-    let ro_dir = tmp.path().join("readonly");
-    fs::create_dir_all(&ro_dir).unwrap();
-    let mut perms = fs::metadata(&ro_dir).unwrap().permissions();
-    perms.set_readonly(true);
-    fs::set_permissions(&ro_dir, perms.clone()).unwrap();
+    // A regular file path cannot host new probe files on either Windows or Unix
+    // (Windows ignores FILE_ATTRIBUTE_READONLY on directories for file creation).
+    let unwritable_exe_dir = tmp.path().join("readonly_blocker");
+    fs::write(&unwritable_exe_dir, b"ro").unwrap();
 
-    let paths = PortablePaths::resolve_from(&ro_dir, tmp.path());
+    let paths = PortablePaths::resolve_from(&unwritable_exe_dir, tmp.path());
     assert!(paths.read_only_mode);
     assert!(paths.log_dir.starts_with(tmp.path()));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_dir = tmp.path().join("readonly_dir");
+        fs::create_dir_all(&ro_dir).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let unix_paths = PortablePaths::resolve_from(&ro_dir, tmp.path());
+        assert!(unix_paths.read_only_mode);
+        assert!(unix_paths.log_dir.starts_with(tmp.path()));
+        let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
+    }
 
     // Verify RunLogger returns None when log_dir itself cannot be created/written
     let blocked_file = tmp.path().join("not_a_dir");
     fs::write(&blocked_file, b"x").unwrap();
     assert!(RunLogger::new_for_dir(&blocked_file, "install").is_none());
 
-    // Restore write permission so TempDir cleans up smoothly
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
-    }
     let cfg = PortableConfig::default();
     cfg.save(&paths.config_path).unwrap();
     assert_eq!(PortableConfig::load(&paths.config_path).language, Language::ZhCn);
