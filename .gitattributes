@@ -1,9 +1,0 @@
-# Windows 专用脚本，统一使用 CRLF 行尾
-*.bat text eol=crlf
-*.ps1 text eol=crlf
-*.md  text eol=lf
-
-# 二进制，不做任何转换
-*.msix binary
-*.msixbundle binary
-*.appx binary
