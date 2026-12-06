@@ -65,7 +65,7 @@ pub struct DownloadRequestPayload {
     pub force: bool,
 }
 
-fn current_adapter() -> impl PlatformAdapter + chatgpt_core::downloader::AuthenticodeVerifier {
+fn current_adapter() -> impl PlatformAdapter {
     #[cfg(windows)]
     {
         chatgpt_win::native::WindowsPlatform
@@ -242,7 +242,7 @@ pub async fn start_install(
                 .unwrap_or(false);
             if need_elevation && !is_elevated {
                 return chatgpt_win::elevation::win::run_elevated_worker_command(
-                    &chatgpt_win::protocol::WorkerCommand::Install { request: req },
+                    &chatgpt_win::protocol::WorkerCommand::Install { request: req, lang },
                     emit_ev,
                 )
                 .map_err(|e| e.to_structured(lang));
@@ -381,7 +381,7 @@ pub async fn list_logs(state: State<'_, AppState>) -> Result<Vec<LogEntrySummary
             }
         }
     }
-    out.sort_by(|a, b| b.modified_epoch_secs.cmp(&a.modified_epoch_secs));
+    out.sort_by_key(|item| std::cmp::Reverse(item.modified_epoch_secs));
     Ok(out)
 }
 

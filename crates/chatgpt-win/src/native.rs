@@ -17,8 +17,8 @@ use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::ApplicationModel::Package;
 use windows::Foundation::{AsyncOperationProgressHandler, IAsyncOperationWithProgress, Uri};
 use windows::Management::Deployment::{
-    AddPackageOptions, DeploymentOptions, DeploymentProgress, DeploymentResult, PackageManager,
-    PackageVolume,
+    AddPackageOptions, DeploymentOptions, DeploymentProgress, DeploymentResult, PackageInstallState,
+    PackageManager, PackageVolume, RemovalOptions,
 };
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, HWND,
@@ -48,9 +48,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE,
+    RegCloseKey, RegCreateKeyExW, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE,
+    REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
@@ -167,7 +167,7 @@ unsafe fn read_reg_sz(hkey: HKEY, name: PCWSTR) -> Option<String> {
     {
         return None;
     }
-    let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
     if RegQueryValueExW(
         hkey,
         name,
@@ -635,21 +635,80 @@ impl PlatformAdapter for WindowsPlatform {
         let _com = ComGuard::init();
         let pm = PackageManager::new()
             .map_err(|e| AppError::Other(format!("PackageManager::new failed: {}", e.message())))?;
+        fn push_unique(results: &mut Vec<InstalledPackage>, item: InstalledPackage) {
+            if !results
+                .iter()
+                .any(|existing| existing.full_name == item.full_name)
+            {
+                results.push(item);
+            }
+        }
         let mut results = Vec::new();
-        if let Ok(pkgs) = pm.FindPackagesByPackageFamilyName(&HSTRING::from(APP_FAMILY_NAME)) {
+
+        let current_user = HSTRING::new();
+        if let Ok(pkgs) = pm.FindPackagesByUserSecurityIdPackageFamilyName(
+            &current_user,
+            &HSTRING::from(APP_FAMILY_NAME),
+        ) {
             for p in pkgs {
                 if let Some(item) = package_to_installed(&p) {
-                    results.push(item);
+                    push_unique(&mut results, item);
                 }
             }
         }
         if results.is_empty() {
-            if let Ok(pkgs) =
-                pm.FindPackagesByNamePublisher(&HSTRING::from(APP_PACKAGE_NAME), &HSTRING::from(APP_PUBLISHER))
-            {
+            if let Ok(pkgs) = pm.FindPackagesByUserSecurityIdNamePublisher(
+                &current_user,
+                &HSTRING::from(APP_PACKAGE_NAME),
+                &HSTRING::from(APP_PUBLISHER),
+            ) {
                 for p in pkgs {
                     if let Some(item) = package_to_installed(&p) {
-                        results.push(item);
+                        push_unique(&mut results, item);
+                    }
+                }
+            }
+        }
+
+        if results.is_empty() && matches!(query_current_process_identity(), Ok((true, _))) {
+            let has_installed_user = |full_name: &windows::core::HSTRING| -> bool {
+                let Ok(users) = pm.FindUsers(full_name) else {
+                    return true;
+                };
+                users
+                    .into_iter()
+                    .any(|u| u.InstallState() == Ok(PackageInstallState::Installed))
+            };
+            if let Ok(pkgs) = pm.FindPackagesByPackageFamilyName(&HSTRING::from(APP_FAMILY_NAME)) {
+                for p in pkgs {
+                    let is_installed = p
+                        .Id()
+                        .and_then(|id| id.FullName())
+                        .map(|fnm| has_installed_user(&fnm))
+                        .unwrap_or(false);
+                    if is_installed {
+                        if let Some(item) = package_to_installed(&p) {
+                            push_unique(&mut results, item);
+                        }
+                    }
+                }
+            }
+            if results.is_empty() {
+                if let Ok(pkgs) = pm.FindPackagesByNamePublisher(
+                    &HSTRING::from(APP_PACKAGE_NAME),
+                    &HSTRING::from(APP_PUBLISHER),
+                ) {
+                    for p in pkgs {
+                        let is_installed = p
+                            .Id()
+                            .and_then(|id| id.FullName())
+                            .map(|fnm| has_installed_user(&fnm))
+                            .unwrap_or(false);
+                        if is_installed {
+                            if let Some(item) = package_to_installed(&p) {
+                                push_unique(&mut results, item);
+                            }
+                        }
                     }
                 }
             }
@@ -673,6 +732,41 @@ impl PlatformAdapter for WindowsPlatform {
                         }
                     }
                 }
+            }
+            return Ok(names);
+        }
+
+        // Non-elevated callers receive 0x80070005 from FindProvisionedPackages; fall back to read-only registry.
+        unsafe {
+            let mut hkey = HKEY::default();
+            let subkey = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications");
+            if RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &mut hkey).is_ok() {
+                let mut idx = 0u32;
+                loop {
+                    let mut name_buf = [0u16; 256];
+                    let mut name_len = name_buf.len() as u32;
+                    let err = RegEnumKeyExW(
+                        hkey,
+                        idx,
+                        PWSTR(name_buf.as_mut_ptr()),
+                        &mut name_len,
+                        None,
+                        PWSTR::null(),
+                        None,
+                        None,
+                    );
+                    if err.is_err() {
+                        break;
+                    }
+                    let key_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                    if key_name.eq_ignore_ascii_case(APP_PACKAGE_NAME)
+                        || key_name.starts_with(&format!("{APP_PACKAGE_NAME}_"))
+                    {
+                        names.push(key_name);
+                    }
+                    idx += 1;
+                }
+                let _ = RegCloseKey(hkey);
             }
         }
         Ok(names)
@@ -777,9 +871,15 @@ impl PlatformAdapter for WindowsPlatform {
         let _com = ComGuard::init();
         let pm = PackageManager::new()
             .map_err(|e| AppError::Other(format!("PackageManager::new failed: {}", e.message())))?;
-        let op = pm
-            .RemovePackageAsync(&HSTRING::from(full_name))
-            .map_err(|e| extract_deployment_error(&Err(e), "RemovePackageAsync"))?;
+        let full_h = HSTRING::from(full_name);
+        let is_elevated = matches!(query_current_process_identity(), Ok((true, _)));
+        let op = if is_elevated {
+            pm.RemovePackageWithOptionsAsync(&full_h, RemovalOptions::RemoveForAllUsers)
+                .or_else(|_| pm.RemovePackageAsync(&full_h))
+        } else {
+            pm.RemovePackageAsync(&full_h)
+        }
+        .map_err(|e| extract_deployment_error(&Err(e), "RemovePackageAsync"))?;
         wait_deployment_with_progress(op, "RemovePackageAsync", |_| {})
     }
 
@@ -842,6 +942,55 @@ impl PlatformAdapter for WindowsPlatform {
                 }
             }
         }
+    }
+
+    fn stop_service(&self, service_name: &str) -> Result<(), AppError> {
+        let name_w = to_wide_null(service_name);
+        unsafe {
+            let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT)
+                .map_err(|e| AppError::Other(format!("OpenSCManagerW failed: {e}")))?;
+            let svc = match OpenServiceW(
+                scm,
+                PCWSTR(name_w.as_ptr()),
+                SERVICE_QUERY_STATUS | SERVICE_STOP,
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    let code = WIN32_ERROR::from_error(&e)
+                        .map(|w| w.0)
+                        .unwrap_or(e.code().0 as u32);
+                    let _ = CloseServiceHandle(scm);
+                    if code == ERROR_SERVICE_DOES_NOT_EXIST.0 {
+                        return Ok(());
+                    }
+                    return Err(AppError::Other(format!(
+                        "OpenServiceW({service_name}) failed: {code}"
+                    )));
+                }
+            };
+
+            let mut ss = SERVICE_STATUS::default();
+            let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut ss);
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                let mut ssp = SERVICE_STATUS_PROCESS::default();
+                let mut needed = 0u32;
+                let buf = std::slice::from_raw_parts_mut(
+                    &mut ssp as *mut _ as *mut u8,
+                    std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+                );
+                if QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, Some(buf), &mut needed).is_ok()
+                    && ssp.dwCurrentState == SERVICE_STOPPED
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+
+            let _ = CloseServiceHandle(svc);
+            let _ = CloseServiceHandle(scm);
+        }
+        Ok(())
     }
 
     fn stop_and_delete_service(&self, service_name: &str) -> Result<ServiceStatus, AppError> {

@@ -1,8 +1,9 @@
 use chatgpt_core::error::StructuredError;
-use chatgpt_core::platform::InstallResult;
+use chatgpt_core::i18n::Language;
+use chatgpt_core::platform::{InstallRequest, InstallResult};
 use chatgpt_win::elevation::{build_worker_args, make_pipe_name};
-use chatgpt_win::protocol::reconcile_worker_outcome;
-
+use chatgpt_win::protocol::{reconcile_worker_outcome, WorkerCommand};
+use std::path::PathBuf;
 #[test]
 fn worker_reconciliation_rejects_missing_payload_and_exit_mismatch() {
     let sample = InstallResult {
@@ -51,4 +52,25 @@ fn pipe_name_and_worker_args_format_cleanly() {
     let args = build_worker_args(&pipe, "S-1-5-21-1234-5678");
     assert!(args.contains("--elevated-worker"));
     assert!(args.contains("--expected-sid \"S-1-5-21-1234-5678\""));
+}
+
+#[test]
+fn worker_install_command_preserves_language_and_defaults_on_legacy_json() {
+    let cmd = WorkerCommand::Install {
+        request: InstallRequest {
+            package_path: PathBuf::from("ChatGPT-x64.msix"),
+            install_drive: None,
+            force: false,
+            skip_provision: false,
+            allow_downgrade: false,
+        },
+        lang: Language::ZhCn,
+    };
+    let json = serde_json::to_string(&cmd).unwrap();
+    let parsed: WorkerCommand = serde_json::from_str(&json).unwrap();
+    assert!(matches!(parsed, WorkerCommand::Install { lang: Language::ZhCn, .. }));
+
+    let legacy = r#"{"cmd":"install","request":{"package_path":"ChatGPT-x64.msix","install_drive":null,"force":false,"skip_provision":false,"allow_downgrade":false}}"#;
+    let legacy_parsed: WorkerCommand = serde_json::from_str(legacy).unwrap();
+    assert!(matches!(legacy_parsed, WorkerCommand::Install { lang: Language::ZhCn, .. }));
 }

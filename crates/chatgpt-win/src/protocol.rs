@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub enum WorkerCommand {
     Install {
         request: InstallRequest,
+        #[serde(default)]
+        lang: Language,
     },
     Uninstall {
         request: UninstallRequest,

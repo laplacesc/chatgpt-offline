@@ -207,6 +207,7 @@ pub fn run_cli_command(cmd: CliCommand, paths: &PortablePaths, config: &Portable
                         chatgpt_win::elevation::win::run_elevated_worker_command(
                             &chatgpt_win::protocol::WorkerCommand::Install {
                                 request: req.clone(),
+                                lang,
                             },
                             |ev| {
                                 if !args.json {
@@ -276,7 +277,7 @@ pub fn run_cli_command(cmd: CliCommand, paths: &PortablePaths, config: &Portable
                 |ev| {
                     if !args.json {
                         if let Some(tot) = ev.total_bytes {
-                            let pct = if tot > 0 { ev.downloaded_bytes * 100 / tot } else { 0 };
+                            let pct = ev.downloaded_bytes.saturating_mul(100).checked_div(tot).unwrap_or(0);
                             println!("[{}] {}% ({:.1} MB/s)", ev.artifact, pct, (ev.speed_bytes_per_sec as f64) / (1024.0 * 1024.0));
                         }
                     }
