@@ -40,3 +40,25 @@ The executable SHALL expose `status`, `download`, `install`, and `uninstall` sub
 #### Scenario: Automated batch installation via CLI
 - **WHEN** an administrator runs `ChatGPT-Offline.exe install --drive D: --force`
 - **THEN** the executable runs headlessly in the console, prints step progress (or JSON events with `--json`), and exits `0` on verified success or non-zero on failure
+
+### Requirement: Accurate theme state display and immediate theme toggling
+The desktop GUI SHALL derive the active dark or light appearance from the configured theme mode (`system`, `light`, or `dark`) and the host OS color scheme, display an indicator consistent with the configured and active state, and switch the visible theme immediately on the first toggle click while persisting the selected theme to `config.json` when writable.
+
+#### Scenario: Default system theme on a dark OS
+- **WHEN** the application starts with `theme: "system"` on a Windows host using dark mode
+- **THEN** the GUI renders in dark mode, the sidebar theme control displays the localized system theme label (`跟随系统` / `System`) rather than Light, and the first click switches immediately to light mode and persists `"light"` to `config.json`
+
+#### Scenario: Default system theme on a light OS
+- **WHEN** the application starts with `theme: "system"` on a Windows host using light mode
+- **THEN** the GUI renders in light mode, the sidebar theme control displays the localized system theme label (`跟随系统` / `System`), and the first click switches immediately to dark mode and persists `"dark"` to `config.json`
+
+#### Scenario: Live OS theme change while following system
+- **WHEN** the configured theme is `"system"` and the host OS color scheme changes between light and dark while the GUI is open
+- **THEN** the GUI updates its rendered dark/light classes immediately without requiring an application restart
+
+### Requirement: Localized error reporting for elevated install worker failures
+When an installation fails inside the elevated worker process, the worker SHALL format its structured error using the caller's active UI or CLI language (`zh-CN` or `en-US`).
+
+#### Scenario: Elevated install failure under Simplified Chinese locale
+- **WHEN** a user running the GUI or CLI in `zh-CN` triggers an elevated install that fails during preflight, deployment, or verification
+- **THEN** the returned structured error message and remediation hint are localized in Simplified Chinese

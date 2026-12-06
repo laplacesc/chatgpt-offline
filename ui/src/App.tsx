@@ -98,6 +98,12 @@ export function App() {
   const [tab, setTab] = useState<NavTab>("install");
   const [lang, setLang] = useState<Language>("zh-CN");
   const [theme, setTheme] = useState<ThemeMode>("light");
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+  const effectiveDark = theme === "dark" || (theme === "system" && systemDark);
 
   // Install state
   const [pkg, setPkg] = useState<InspectedPackage | null>(null);
@@ -196,13 +202,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const isDark =
-      theme === "dark" ||
-      (theme === "system" &&
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.classList.toggle("dark", isDark);
-  }, [theme]);
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemDark(media.matches);
+    const onChange = (ev: MediaQueryListEvent) => setSystemDark(ev.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", effectiveDark);
+  }, [effectiveDark]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -281,7 +291,7 @@ export function App() {
   };
 
   const handleToggleTheme = () => {
-    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    const next: ThemeMode = effectiveDark ? "light" : "dark";
     setTheme(next);
     persistPrefs(lang, next);
   };
@@ -500,11 +510,11 @@ export function App() {
             className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              {theme === "dark" ? <IconSun className="w-3.5 h-3.5" /> : <IconMoon className="w-3.5 h-3.5" />}
+              {effectiveDark ? <IconSun className="w-3.5 h-3.5" /> : <IconMoon className="w-3.5 h-3.5" />}
               <span>{dict.themeToggle}</span>
             </span>
             <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-              {theme === "dark" ? dict.themeDark : dict.themeLight}
+              {theme === "system" ? dict.themeSystem : effectiveDark ? dict.themeDark : dict.themeLight}
             </span>
           </button>
         </div>

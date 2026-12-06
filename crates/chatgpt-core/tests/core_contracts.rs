@@ -280,6 +280,13 @@ impl PlatformAdapter for MockPlatform {
         Ok(self.state.lock().unwrap().service.clone())
     }
 
+    fn stop_service(&self, service_name: &str) -> Result<(), AppError> {
+        let mut st = self.state.lock().unwrap();
+        st.calls.push(format!("stop_service:{service_name}"));
+        st.service.state = "Stopped".to_string();
+        Ok(())
+    }
+
     fn stop_and_delete_service(&self, service_name: &str) -> Result<ServiceStatus, AppError> {
         let mut st = self.state.lock().unwrap();
         st.calls.push(format!("stop_and_delete_service:{service_name}"));
@@ -300,6 +307,7 @@ impl PlatformAdapter for MockPlatform {
 
     fn terminate_process(&self, pid: u32) -> Result<(), AppError> {
         let mut st = self.state.lock().unwrap();
+        st.calls.push(format!("terminate_process:{pid}"));
         st.killed_pids.push(pid);
         Ok(())
     }
@@ -673,6 +681,13 @@ fn uninstall_verifies_app_owned_paths_and_scm_1060() {
     // Only PID 101 was terminated, never unrelated 202 or 303
     assert!(!adapter.state.lock().unwrap().killed_pids.contains(&202));
     assert!(!adapter.state.lock().unwrap().killed_pids.contains(&303));
+    // Service was gracefully stopped before app-owned process termination, and deleted only after package removal
+    let calls = &adapter.state.lock().unwrap().calls;
+    let stop_idx = calls.iter().position(|c| c.starts_with("stop_service:")).unwrap();
+    let term_idx = calls.iter().position(|c| c == "terminate_process:101").unwrap();
+    let rem_idx = calls.iter().position(|c| c.starts_with("remove_package:")).unwrap();
+    let del_idx = calls.iter().position(|c| c.starts_with("stop_and_delete_service:")).unwrap();
+    assert!(stop_idx < term_idx && term_idx < rem_idx && rem_idx < del_idx);
 }
 
 #[test]

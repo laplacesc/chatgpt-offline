@@ -173,6 +173,9 @@ pub mod fallback {
         fn query_service(&self, _service_name: &str) -> Result<ServiceStatus, AppError> {
             Err(AppError::Other("Windows only".to_string()))
         }
+        fn stop_service(&self, _service_name: &str) -> Result<(), AppError> {
+            Err(AppError::Other("Windows only".to_string()))
+        }
         fn stop_and_delete_service(&self, _service_name: &str) -> Result<ServiceStatus, AppError> {
             Err(AppError::Other("Windows only".to_string()))
         }

@@ -154,6 +154,7 @@ pub trait PlatformAdapter: AuthenticodeVerifier {
     fn remove_provisioned_package(&self, pkg_name: &str) -> Result<(), AppError>;
     fn remove_package(&self, full_name: &str) -> Result<(), AppError>;
     fn query_service(&self, service_name: &str) -> Result<ServiceStatus, AppError>;
+    fn stop_service(&self, service_name: &str) -> Result<(), AppError>;
     fn stop_and_delete_service(&self, service_name: &str) -> Result<ServiceStatus, AppError>;
     fn list_processes(&self) -> Result<Vec<ProcessRecord>, AppError>;
     fn terminate_process(&self, pid: u32) -> Result<(), AppError>;
@@ -638,6 +639,16 @@ where
         .filter_map(|p| p.install_location.clone())
         .collect();
 
+    if status.service_status.exists {
+        emit(
+            1,
+            "processes",
+            format!("Stopping {APP_SERVICE_NAME} service before process cleanup..."),
+            Some(10),
+            "INFO",
+        );
+        let _ = adapter.stop_service(APP_SERVICE_NAME);
+    }
     emit(1, "processes", "Scanning and stopping verified ChatGPT processes...".to_string(), Some(15), "INFO");
     let mut terminated_pids = Vec::new();
     for proc_item in adapter.list_processes()? {

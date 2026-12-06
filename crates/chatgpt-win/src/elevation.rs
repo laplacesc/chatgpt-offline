@@ -239,7 +239,7 @@ pub mod win {
 
         let adapter = crate::native::WindowsPlatform;
         match cmd {
-            WorkerCommand::Install { request } => {
+            WorkerCommand::Install { request, lang } => {
                 let res = chatgpt_core::platform::execute_install(&adapter, paths, &request, |ev| {
                     let msg = WorkerMessage::Event { event: ev };
                     if let Ok(s) = serde_json::to_string(&msg) {
@@ -262,7 +262,7 @@ pub mod win {
                         WorkerMessage::InstallDone {
                             exit_code: 1,
                             result: None,
-                            error: Some(e.to_structured(chatgpt_core::i18n::Language::EnUs)),
+                            error: Some(e.to_structured(lang)),
                         },
                     ),
                 };

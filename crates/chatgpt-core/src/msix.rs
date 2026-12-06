@@ -248,7 +248,7 @@ pub fn discover_local_package_with_min(
         candidates.push((modified, path, meta.len()));
     }
 
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|item| std::cmp::Reverse(item.0));
     let Some((_, newest, size)) = candidates.into_iter().next() else {
         return Err(AppError::PackageNotFound {
             dir: pkg_dir.display().to_string(),

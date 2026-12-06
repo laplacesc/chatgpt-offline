@@ -185,6 +185,6 @@ pub fn list_logs(log_dir: &Path) -> Vec<LogEntryMeta> {
             has_error,
         });
     }
-    items.sort_by(|a, b| b.modified_epoch_ms.cmp(&a.modified_epoch_ms));
+    items.sort_by_key(|item| std::cmp::Reverse(item.modified_epoch_ms));
     items
 }
