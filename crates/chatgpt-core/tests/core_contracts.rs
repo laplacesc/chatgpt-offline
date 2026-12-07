@@ -9,15 +9,15 @@ use chatgpt_core::error::{explain_appx_hresult, extract_hresult, AppError};
 use chatgpt_core::i18n::Language;
 use chatgpt_core::msix::{
     compare_msix_versions, discover_local_package_with_min, parse_msix_manifest_xml,
-    validate_license_xml_str, verify_package_contract, SignatureInfo,
+    parse_x500_rdns, validate_license_xml_str, verify_package_contract, SignatureInfo,
 };
 use chatgpt_core::platform::{
     check_free_space, collect_uninstall_inventory, execute_install_with_min_size,
     execute_uninstall, is_app_owned_process_path, normalize_drive_root, DriveInfo, HostStatus,
     InstallRequest, InstalledPackage, PlatformAdapter, ProcessRecord, ServiceStatus,
-    UninstallRequest,
+    ServicingStatus, UninstallRequest,
 };
-use chatgpt_core::portable::{PortableConfig, PortablePaths, RunLogger};
+use chatgpt_core::portable::{read_log_file, PortableConfig, PortablePaths, RunLogger};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -75,10 +75,12 @@ struct MockState {
     installed: Vec<InstalledPackage>,
     provisioned: Vec<String>,
     service: ServiceStatus,
+    servicing: ServicingStatus,
     processes: Vec<ProcessRecord>,
     signatures: HashMap<PathBuf, SignatureInfo>,
     default_signature: SignatureInfo,
     fail_add_package: Option<String>,
+    add_package_registers: bool,
     fail_provision: bool,
     fail_uninstall_remove: bool,
     service_remains_after_delete: Option<ServiceStatus>,
@@ -111,11 +113,14 @@ impl Default for MockState {
                 exists: false,
                 state: "NotFound".to_string(),
                 query_code: 1060,
+                orphan_registry_present: false,
             },
+            servicing: ServicingStatus::default(),
             processes: Vec::new(),
             signatures: HashMap::new(),
             default_signature: valid_signature(),
             fail_add_package: None,
+            add_package_registers: true,
             fail_provision: false,
             fail_uninstall_remove: false,
             service_remains_after_delete: None,
@@ -163,6 +168,7 @@ impl PlatformAdapter for MockPlatform {
             installed_packages: st.installed.clone(),
             provisioned_present: !st.provisioned.is_empty(),
             service_status: st.service.clone(),
+            servicing_status: st.servicing.clone(),
             drives: st.drives.values().cloned().collect(),
             portable_paths: paths.clone(),
         })
@@ -216,6 +222,9 @@ impl PlatformAdapter for MockPlatform {
         }
         on_progress(50);
         on_progress(100);
+        if !st.add_package_registers {
+            return Ok(());
+        }
         let root = target_drive_root.unwrap_or("C:\\");
         st.installed.retain(|p| p.name != APP_PACKAGE_NAME);
         st.installed.push(InstalledPackage {
@@ -225,6 +234,7 @@ impl PlatformAdapter for MockPlatform {
             version: manifest.version,
             publisher: APP_PUBLISHER.to_string(),
             install_location: Some(format!("{root}Program Files\\WindowsApps\\{APP_FAMILY_NAME}")),
+            status_ok: true,
         });
         Ok(())
     }
@@ -297,6 +307,7 @@ impl PlatformAdapter for MockPlatform {
             exists: false,
             state: "NotFound".to_string(),
             query_code: 1060,
+            orphan_registry_present: false,
         };
         Ok(st.service.clone())
     }
@@ -371,6 +382,7 @@ fn base_state() -> MockState {
             exists: false,
             state: "NotFound".to_string(),
             query_code: 1060,
+            orphan_registry_present: false,
         },
         ..Default::default()
     }
@@ -446,7 +458,7 @@ fn force_never_bypasses_publisher_pinning_or_signature() {
         reason: None,
     };
     assert!(matches!(
-        verify_package_contract(&manifest, &sig, "x64", true),
+        verify_package_contract(&manifest, &sig, "x64"),
         Err(AppError::PublisherMismatch { .. })
     ));
 
@@ -461,7 +473,7 @@ fn force_never_bypasses_publisher_pinning_or_signature() {
         reason: Some("Unsigned".to_string()),
     };
     assert!(matches!(
-        verify_package_contract(&official_manifest, &bad_sig, "x64", true),
+        verify_package_contract(&official_manifest, &bad_sig, "x64"),
         Err(AppError::SignatureInvalid { .. })
     ));
 }
@@ -502,6 +514,7 @@ fn downgrade_uses_in_place_update_and_never_uninstalls_on_failure() {
         version: "1.2026.200.0".to_string(),
         publisher: APP_PUBLISHER.to_string(),
         install_location: Some(format!("C:\\Program Files\\WindowsApps\\{APP_FAMILY_NAME}")),
+        status_ok: true,
     });
     st.fail_add_package = Some("Deployment failed 0x80073D06".to_string());
 
@@ -561,6 +574,7 @@ fn drive_migration_and_custom_drive_skip_provisioning() {
         version: "1.2026.200.0".to_string(),
         publisher: APP_PUBLISHER.to_string(),
         install_location: Some(format!("C:\\Program Files\\WindowsApps\\{APP_FAMILY_NAME}")),
+        status_ok: true,
     });
     let adapter = MockPlatform::new(st);
     let paths = PortablePaths::resolve_from(tmp.path(), tmp.path());
@@ -601,12 +615,14 @@ fn uninstall_verifies_app_owned_paths_and_scm_1060() {
         version: "1.2026.200.0".to_string(),
         publisher: APP_PUBLISHER.to_string(),
         install_location: Some(official_root.clone()),
+        status_ok: true,
     });
     st.provisioned.push(APP_PACKAGE_NAME.to_string());
     st.service = ServiceStatus {
         exists: true,
         state: "Running".to_string(),
         query_code: 0,
+        orphan_registry_present: false,
     };
     st.processes = vec![
         ProcessRecord {
@@ -634,11 +650,29 @@ fn uninstall_verifies_app_owned_paths_and_scm_1060() {
     let inv = collect_uninstall_inventory(&adapter, &paths).unwrap();
     assert_eq!(inv.running_owned_pids, vec![101]);
 
+    // Without force, running app-owned processes block uninstall before anything is touched
+    let blocked = execute_uninstall(
+        &adapter,
+        &paths,
+        &UninstallRequest {
+            force: false,
+            remove_user_data: false,
+            remove_cli_config: false,
+            clean_firewall: false,
+        },
+        Language::EnUs,
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(blocked, AppError::UninstallBlocked { .. }));
+    assert!(adapter.state.lock().unwrap().calls.is_empty());
+
     // First verify failure if SCM returns 1072 (marked for delete) instead of 1060
     adapter.state.lock().unwrap().service_remains_after_delete = Some(ServiceStatus {
         exists: true,
         state: "DeletePending".to_string(),
         query_code: 1072,
+        orphan_registry_present: false,
     });
     let err = execute_uninstall(
         &adapter,
@@ -850,4 +884,216 @@ async fn downloader_atomic_swap_preserves_existing_on_failure_and_reuses_valid_l
     assert_eq!(ok.version, "1.2026.300.0");
 
     handle.abort();
+}
+
+fn fresh_install_request(pkg: PathBuf) -> InstallRequest {
+    InstallRequest {
+        package_path: pkg,
+        install_drive: None,
+        force: false,
+        skip_provision: true,
+        allow_downgrade: false,
+    }
+}
+
+fn official_manifest() -> chatgpt_core::msix::MsixManifestInfo {
+    parse_msix_manifest_xml(&format!(
+        r#"<Package><Identity Name="{APP_PACKAGE_NAME}" Publisher="{APP_PUBLISHER}" Version="1.0.0.0" ProcessorArchitecture="x64" /></Package>"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn signer_cn_must_match_exactly_not_as_substring() {
+    let manifest = official_manifest();
+    let signed_by = |subject: &str| SignatureInfo {
+        valid: true,
+        status: "Valid".to_string(),
+        signer_subject: Some(subject.to_string()),
+        reason: None,
+    };
+
+    let genuine = format!("{APP_PUBLISHER}, O=OpenAI OpCo, L=San Francisco, S=California, C=US");
+    assert!(verify_package_contract(&manifest, &signed_by(&genuine), "x64").is_ok());
+
+    for spoof in [
+        format!("{APP_PUBLISHER}-evil, O=Attacker"),
+        format!("CN=Attacker, O=\"{APP_PUBLISHER}\""),
+        format!("CN=Attacker, OU={APP_PUBLISHER}"),
+    ] {
+        assert!(
+            matches!(
+                verify_package_contract(&manifest, &signed_by(&spoof), "x64"),
+                Err(AppError::PublisherMismatch { .. })
+            ),
+            "spoofed signer accepted: {spoof}"
+        );
+    }
+
+    let rdns = parse_x500_rdns(r#"CN="OpenAI, L.L.C.", O=OpenAI, ST=California"#);
+    assert_eq!(rdns.get("CN").map(String::as_str), Some("OpenAI, L.L.C."));
+    assert_eq!(rdns.get("S").map(String::as_str), Some("California"));
+}
+
+#[test]
+fn read_log_file_accepts_bare_names_only() {
+    let tmp = TempDir::new().unwrap();
+    let log_dir = tmp.path().join("log");
+    fs::create_dir_all(&log_dir).unwrap();
+    fs::write(log_dir.join("install-1.log"), "[INFO] ok").unwrap();
+    fs::write(tmp.path().join("secret.txt"), "secret").unwrap();
+
+    assert_eq!(read_log_file(&log_dir, "install-1.log").unwrap(), "[INFO] ok");
+    for bad in ["..\\secret.txt", "../secret.txt", "a/b", "a\\b", "..", "C:secret.txt", ""] {
+        assert!(read_log_file(&log_dir, bad).is_err(), "accepted {bad:?}");
+    }
+}
+
+#[test]
+fn config_save_overwrites_existing_file() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("config.json");
+    PortableConfig::default().save(&path).unwrap();
+    let cfg = PortableConfig {
+        language: Language::EnUs,
+        ..PortableConfig::default()
+    };
+    cfg.save(&path).unwrap();
+    assert_eq!(PortableConfig::load(&path).language, Language::EnUs);
+    let leftovers = fs::read_dir(tmp.path()).unwrap().count();
+    assert_eq!(leftovers, 1, "temporary config files must not be left behind");
+}
+
+#[test]
+fn install_fails_when_package_absent_after_deploy() {
+    let tmp = TempDir::new().unwrap();
+    let pkg = tmp.path().join("ChatGPT-x64.msix");
+    build_test_msix(&pkg, APP_PACKAGE_NAME, "1.2026.300.0", "x64", APP_PUBLISHER, false, 128);
+    let mut st = base_state();
+    st.add_package_registers = false;
+    let adapter = MockPlatform::new(st);
+    let paths = PortablePaths::resolve_from(tmp.path(), tmp.path());
+
+    let err = execute_install_with_min_size(&adapter, &paths, &fresh_install_request(pkg), 64, |_| {})
+        .unwrap_err();
+    assert!(matches!(err, AppError::DeploymentUnverified { .. }));
+}
+
+#[test]
+fn preflight_requires_reboot_for_pending_service_or_servicing_state() {
+    let tmp = TempDir::new().unwrap();
+    let pkg = tmp.path().join("ChatGPT-x64.msix");
+    build_test_msix(&pkg, APP_PACKAGE_NAME, "1.2026.300.0", "x64", APP_PUBLISHER, false, 128);
+    let paths = PortablePaths::resolve_from(tmp.path(), tmp.path());
+
+    let marked = {
+        let mut st = base_state();
+        st.service = ServiceStatus {
+            exists: true,
+            state: "MarkedForDelete".to_string(),
+            query_code: 1072,
+            orphan_registry_present: true,
+        };
+        st
+    };
+    let orphan = {
+        let mut st = base_state();
+        st.service.orphan_registry_present = true;
+        st
+    };
+    let servicing = {
+        let mut st = base_state();
+        st.servicing = ServicingStatus {
+            pending_reboot: true,
+            reasons: vec!["ComponentBasedServicing\\RebootPending".to_string()],
+        };
+        st
+    };
+
+    for st in [marked, orphan, servicing] {
+        let adapter = MockPlatform::new(st);
+        let err = execute_install_with_min_size(
+            &adapter,
+            &paths,
+            &fresh_install_request(pkg.clone()),
+            64,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(matches!(err, AppError::PendingRebootRequired { .. }), "{err}");
+        assert!(adapter.state.lock().unwrap().calls.is_empty(), "nothing may be deployed");
+        assert!(err.to_structured(Language::ZhCn).hint.is_some());
+    }
+}
+
+#[test]
+fn sideloading_written_only_when_elevated_and_off() {
+    let tmp = TempDir::new().unwrap();
+    let pkg = tmp.path().join("ChatGPT-x64.msix");
+    build_test_msix(&pkg, APP_PACKAGE_NAME, "1.2026.300.0", "x64", APP_PUBLISHER, false, 128);
+    let paths = PortablePaths::resolve_from(tmp.path(), tmp.path());
+
+    for (elevated, enabled, expect_write) in [(false, true, false), (true, true, false), (true, false, true)] {
+        let mut st = base_state();
+        st.is_elevated = elevated;
+        st.sideloading_enabled = enabled;
+        let adapter = MockPlatform::new(st);
+        let res = execute_install_with_min_size(
+            &adapter,
+            &paths,
+            &fresh_install_request(pkg.clone()),
+            64,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(res.installed_version, "1.2026.300.0");
+        let wrote = adapter
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|c| c == "enable_sideloading");
+        assert_eq!(wrote, expect_write, "elevated={elevated} enabled={enabled}");
+    }
+}
+
+#[test]
+fn structured_errors_extract_hresult_safely_and_scope_elevation_hresult() {
+    assert_eq!(
+        extract_hresult("部署失败 0x80073cf3：资源占用").as_deref(),
+        Some("0x80073CF3")
+    );
+    // Multi-byte characters right after `0x` must not panic.
+    assert_eq!(extract_hresult("错误 0x中文中文中文"), None);
+    assert_eq!(extract_hresult("0x8007"), None);
+
+    let generic = AppError::Other("AddPackage failed with 0x80073D02".to_string())
+        .to_structured(Language::EnUs);
+    assert_eq!(generic.hresult.as_deref(), Some("0x80073D02"));
+    assert!(generic.hint.is_some());
+
+    let uac_cancelled = AppError::ElevationRequired {
+        reason: "UAC elevation was cancelled or failed".to_string(),
+    }
+    .to_structured(Language::ZhCn);
+    assert_eq!(uac_cancelled.hresult, None);
+    assert!(uac_cancelled.hint.is_some());
+}
+
+#[test]
+fn manifest_service_elevation_error_carries_0x80073d28() {
+    let tmp = TempDir::new().unwrap();
+    let pkg = tmp.path().join("ChatGPT-x64.msix");
+    build_test_msix(&pkg, APP_PACKAGE_NAME, "1.2026.300.0", "x64", APP_PUBLISHER, true, 128);
+    let mut st = base_state();
+    st.is_elevated = false;
+    let adapter = MockPlatform::new(st);
+    let paths = PortablePaths::resolve_from(tmp.path(), tmp.path());
+
+    let err = execute_install_with_min_size(&adapter, &paths, &fresh_install_request(pkg), 64, |_| {})
+        .unwrap_err();
+    let s = err.to_structured(Language::EnUs);
+    assert_eq!(s.code, "UAC_ELEVATION_REQUIRED");
+    assert_eq!(s.hresult.as_deref(), Some("0x80073D28"));
 }

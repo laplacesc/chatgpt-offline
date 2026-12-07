@@ -4,6 +4,7 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,18 +26,6 @@ pub struct SignatureInfo {
     pub status: String,
     pub signer_subject: Option<String>,
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PackageInspection {
-    pub path: PathBuf,
-    pub file_name: String,
-    pub size_bytes: u64,
-    pub manifest: MsixManifestInfo,
-    pub signature: SignatureInfo,
-    pub trusted: bool,
-    pub trust_error: Option<String>,
-    pub is_official_publisher: bool,
 }
 
 pub fn normalize_arch(raw: &str) -> String {
@@ -266,12 +255,11 @@ pub fn discover_local_package_with_min(
 }
 
 /// Validates manifest identity, publisher pinning, architecture compatibility, and Authenticode signer.
-/// Note: `force` NEVER bypasses publisher pinning or Authenticode signature checks.
+/// No caller option (including force) can bypass these checks.
 pub fn verify_package_contract(
     manifest: &MsixManifestInfo,
     signature: &SignatureInfo,
     host_arch: &str,
-    _force: bool,
 ) -> Result<(), AppError> {
     if manifest.name != APP_PACKAGE_NAME {
         return Err(AppError::PublisherMismatch {
@@ -307,7 +295,9 @@ pub fn verify_package_contract(
     }
 
     let subject = signature.signer_subject.as_deref().unwrap_or("");
-    if !subject.contains(APP_PUBLISHER) {
+    let pinned_cn = parse_x500_rdns(APP_PUBLISHER).remove("CN");
+    let signer_cn = parse_x500_rdns(subject).remove("CN");
+    if pinned_cn.is_none() || signer_cn != pinned_cn {
         return Err(AppError::PublisherMismatch {
             expected: APP_PUBLISHER.to_string(),
             actual: subject.to_string(),
@@ -328,19 +318,107 @@ pub fn compare_msix_versions(a: &str, b: &str) -> Ordering {
     parse(a).cmp(&parse(b))
 }
 
-pub fn parse_version_tuple(v: &str) -> Option<(u64, u64, u64, u64)> {
-    let parts: Vec<u64> = v
-        .trim()
-        .split('.')
-        .map(|s| s.parse::<u64>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    if parts.is_empty() || parts.len() > 4 {
-        return None;
+/// Parses an X.500 distinguished name (`CertNameToStrW` / RFC 2253 style) into
+/// normalized `KEY -> VALUE` pairs. Handles quoted values with embedded commas,
+/// backslash escapes, `ST`/OID key synonyms and unquoted values containing commas.
+pub fn parse_x500_rdns(dn: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let chars: Vec<char> = dn.chars().collect();
+    let n = chars.len();
+    let mut i = 0;
+
+    while i < n {
+        while i < n && (chars[i].is_whitespace() || chars[i] == ',' || chars[i] == ';') {
+            i += 1;
+        }
+        let key_start = i;
+        while i < n && chars[i] != '=' {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let raw_key: String = chars[key_start..i].iter().collect();
+        i += 1;
+        while i < n && chars[i].is_whitespace() {
+            i += 1;
+        }
+
+        let mut value = String::new();
+        if i < n && chars[i] == '"' {
+            i += 1;
+            while i < n {
+                match chars[i] {
+                    '"' if i + 1 < n && chars[i + 1] == '"' => {
+                        value.push('"');
+                        i += 2;
+                    }
+                    '"' => {
+                        i += 1;
+                        break;
+                    }
+                    '\\' if i + 1 < n => {
+                        value.push(chars[i + 1]);
+                        i += 2;
+                    }
+                    c => {
+                        value.push(c);
+                        i += 1;
+                    }
+                }
+            }
+            while i < n && chars[i] != ',' && chars[i] != ';' {
+                i += 1;
+            }
+        } else {
+            while i < n {
+                match chars[i] {
+                    ',' | ';' => {
+                        // A following segment without '=' still belongs to this value
+                        // (e.g. unquoted `O=OpenAI, L.L.C., CN=...`).
+                        let next_has_eq = chars[i + 1..]
+                            .iter()
+                            .take_while(|c| **c != ',' && **c != ';')
+                            .any(|c| *c == '=');
+                        if next_has_eq {
+                            break;
+                        }
+                        value.push(chars[i]);
+                        i += 1;
+                    }
+                    '\\' if i + 1 < n => {
+                        value.push(chars[i + 1]);
+                        i += 2;
+                    }
+                    c => {
+                        value.push(c);
+                        i += 1;
+                    }
+                }
+            }
+        }
+
+        let key = normalize_rdn_key(&raw_key);
+        let value = value.trim();
+        if !key.is_empty() && !value.is_empty() {
+            map.insert(key, value.to_string());
+        }
     }
-    Some((
-        *parts.first().unwrap_or(&0),
-        *parts.get(1).unwrap_or(&0),
-        *parts.get(2).unwrap_or(&0),
-        *parts.get(3).unwrap_or(&0),
-    ))
+    map
+}
+
+fn normalize_rdn_key(raw: &str) -> String {
+    let upper = raw.trim().to_ascii_uppercase();
+    let upper = upper.strip_prefix("OID.").unwrap_or(&upper);
+    match upper {
+        "CN" | "2.5.4.3" => "CN",
+        "O" | "2.5.4.10" => "O",
+        "OU" | "2.5.4.11" => "OU",
+        "L" | "2.5.4.7" => "L",
+        "S" | "ST" | "2.5.4.8" => "S",
+        "C" | "2.5.4.6" => "C",
+        "SERIALNUMBER" | "2.5.4.5" => "SERIALNUMBER",
+        other => other,
+    }
+    .to_string()
 }

@@ -1,8 +1,10 @@
-use chatgpt_core::error::StructuredError;
+use chatgpt_core::error::{AppError, StructuredError};
 use chatgpt_core::i18n::Language;
 use chatgpt_core::platform::{InstallRequest, InstallResult};
 use chatgpt_win::elevation::{build_worker_args, make_pipe_name};
-use chatgpt_win::protocol::{reconcile_worker_outcome, WorkerCommand};
+use chatgpt_win::protocol::{
+    reconcile_worker_outcome, WorkerCommand, WorkerMessage, WORKER_PROTOCOL_CODE,
+};
 use std::path::PathBuf;
 #[test]
 fn worker_reconciliation_rejects_missing_payload_and_exit_mismatch() {
@@ -22,27 +24,44 @@ fn worker_reconciliation_rejects_missing_payload_and_exit_mismatch() {
 
     // Process exited 0 without terminal IPC message -> rejected (R5)
     let missing = reconcile_worker_outcome::<InstallResult>(Some(0), None, None, None).unwrap_err();
-    assert!(missing.contains("without final result"));
+    assert_eq!(missing.code, WORKER_PROTOCOL_CODE);
+    assert!(missing.message.contains("without final result"));
 
     // Process exit != payload exit -> rejected (R5)
     let mismatch =
         reconcile_worker_outcome(Some(1), Some(0), Some(sample), None).unwrap_err();
-    assert!(mismatch.contains("mismatch"));
+    assert!(mismatch.message.contains("mismatch"));
+}
 
-    // Structured error propagated
-    let err = reconcile_worker_outcome::<InstallResult>(
-        Some(1),
-        Some(1),
-        None,
-        Some(StructuredError {
-            code: "E_APPX_DEPLOYMENT".to_string(),
-            message: "Deployment failed".to_string(),
-            hresult: Some("0x80073CF3".to_string()),
-            hint: Some("Close ChatGPT".to_string()),
-        }),
-    )
-    .unwrap_err();
-    assert!(err.contains("E_APPX_DEPLOYMENT"));
+#[test]
+fn worker_structured_error_survives_pipe_and_reconcile_unchanged() {
+    let worker_err = StructuredError {
+        code: "APPX_DEPLOYMENT_ERROR".to_string(),
+        message: "Appx deployment error 0x80073CF3: Deployment failed".to_string(),
+        hresult: Some("0x80073CF3".to_string()),
+        hint: Some("Close ChatGPT".to_string()),
+    };
+    let wire = serde_json::to_string(&WorkerMessage::InstallDone {
+        exit_code: 1,
+        result: None,
+        error: Some(worker_err.clone()),
+    })
+    .unwrap();
+    let Ok(WorkerMessage::InstallDone {
+        exit_code,
+        result,
+        error,
+    }) = serde_json::from_str::<WorkerMessage>(&wire)
+    else {
+        panic!("expected install_done message");
+    };
+
+    let err = reconcile_worker_outcome(Some(1), Some(exit_code), result, error).unwrap_err();
+    assert_eq!(err, worker_err);
+
+    // The caller-side AppError keeps code, HRESULT and hint for the GUI and CLI JSON.
+    let surfaced = AppError::from(err).to_structured(Language::EnUs);
+    assert_eq!(surfaced, worker_err);
 }
 
 #[test]

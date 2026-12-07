@@ -4,6 +4,7 @@ use chatgpt_core::error::AppError;
 use chatgpt_core::msix::SignatureInfo;
 use chatgpt_core::platform::{
     DriveInfo, HostStatus, InstalledPackage, PlatformAdapter, ProcessRecord, ServiceStatus,
+    ServicingStatus,
 };
 use chatgpt_core::portable::PortablePaths;
 use std::ffi::c_void;
@@ -209,6 +210,47 @@ fn read_sideloading_enabled() -> bool {
     }
 }
 
+fn reg_key_exists(subkey: &str) -> bool {
+    let subkey_w = to_wide_null(subkey);
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(subkey_w.as_ptr()), 0, KEY_READ, &mut hkey).is_ok() {
+            let _ = RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Detects blocking Windows Servicing reboot locks. Routine `PendingFileRenameOperations`
+/// entries are present on most machines and are intentionally ignored.
+fn detect_servicing_status() -> ServicingStatus {
+    const KEYS: &[(&str, &str)] = &[
+        (
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+            r"ComponentBasedServicing\RebootPending",
+        ),
+        (
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+            r"WindowsUpdate\RebootRequired",
+        ),
+    ];
+    let reasons: Vec<String> = KEYS
+        .iter()
+        .filter(|(key, _)| reg_key_exists(key))
+        .map(|(_, label)| (*label).to_string())
+        .collect();
+    ServicingStatus {
+        pending_reboot: !reasons.is_empty(),
+        reasons,
+    }
+}
+
+fn service_registry_exists(service_name: &str) -> bool {
+    reg_key_exists(&format!(r"SYSTEM\CurrentControlSet\Services\{service_name}"))
+}
+
 fn native_arch() -> String {
     unsafe {
         let mut si = SYSTEM_INFO::default();
@@ -308,6 +350,7 @@ fn package_to_installed(pkg: &Package) -> Option<InstalledPackage> {
     let v = id.Version().ok()?;
     let version = format!("{}.{}.{}.{}", v.Major, v.Minor, v.Build, v.Revision);
     let install_location = pkg.InstalledPath().ok().map(|p| p.to_string_lossy());
+    let status_ok = pkg.Status().and_then(|s| s.VerifyIsOK()).unwrap_or(true);
     Some(InstalledPackage {
         name,
         family_name,
@@ -315,6 +358,7 @@ fn package_to_installed(pkg: &Package) -> Option<InstalledPackage> {
         version,
         publisher,
         install_location,
+        status_ok,
     })
 }
 
@@ -584,6 +628,7 @@ impl PlatformAdapter for WindowsPlatform {
             installed_packages,
             provisioned_present,
             service_status,
+            servicing_status: detect_servicing_status(),
             drives: list_all_drives(),
             portable_paths: paths.clone(),
         })
@@ -789,7 +834,10 @@ impl PlatformAdapter for WindowsPlatform {
             .map_err(|e| AppError::Other(format!("AddPackageOptions::new failed: {}", e.message())))?;
         let _ = opts.SetForceAppShutdown(true);
         if force_update {
-            let _ = opts.SetForceUpdateFromAnyVersion(true);
+            opts.SetForceUpdateFromAnyVersion(true)
+                .map_err(|e| AppError::DowngradeUnsupported {
+                    reason: format!("SetForceUpdateFromAnyVersion failed: {}", e.message()),
+                })?;
         }
         if let Some(root) = target_drive_root {
             let vol = find_or_add_volume(&pm, root)?;
@@ -815,7 +863,11 @@ impl PlatformAdapter for WindowsPlatform {
             .map_err(|e| AppError::Other(format!("PackageManager::new failed: {}", e.message())))?;
         let vol = find_or_add_volume(&pm, drive_root)?;
         let op = pm
-            .MovePackageToVolumeAsync(&HSTRING::from(full_name), DeploymentOptions::None, &vol)
+            .MovePackageToVolumeAsync(
+                &HSTRING::from(full_name),
+                DeploymentOptions::ForceApplicationShutdown,
+                &vol,
+            )
             .map_err(|e| extract_deployment_error(&Err(e), "MovePackageToVolumeAsync"))?;
         wait_deployment_with_progress(op, "MovePackageToVolumeAsync", on_progress)
     }
@@ -885,6 +937,7 @@ impl PlatformAdapter for WindowsPlatform {
 
     fn query_service(&self, service_name: &str) -> Result<ServiceStatus, AppError> {
         let name_w = to_wide_null(service_name);
+        let orphan_registry_present = service_registry_exists(service_name);
         unsafe {
             let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT)
                 .map_err(|e| AppError::Other(format!("OpenSCManagerW failed: {e}")))?;
@@ -898,12 +951,14 @@ impl PlatformAdapter for WindowsPlatform {
                             exists: false,
                             state: "NotFound".to_string(),
                             query_code: 1060,
+                            orphan_registry_present,
                         })
                     } else {
                         Ok(ServiceStatus {
                             exists: true,
                             state: format!("QueryError({code})"),
                             query_code: code,
+                            orphan_registry_present,
                         })
                     }
                 }
@@ -922,6 +977,7 @@ impl PlatformAdapter for WindowsPlatform {
                             exists: true,
                             state: "Unknown".to_string(),
                             query_code: GetLastError().0,
+                            orphan_registry_present,
                         });
                     }
                     let state_str = match ssp.dwCurrentState.0 {
@@ -938,6 +994,7 @@ impl PlatformAdapter for WindowsPlatform {
                         exists: true,
                         state: state_str.to_string(),
                         query_code: 0,
+                        orphan_registry_present,
                     })
                 }
             }
@@ -1012,12 +1069,14 @@ impl PlatformAdapter for WindowsPlatform {
                             exists: false,
                             state: "NotFound".to_string(),
                             query_code: 1060,
+                            orphan_registry_present: service_registry_exists(service_name),
                         });
                     }
                     return Ok(ServiceStatus {
                         exists: true,
                         state: format!("OpenFailed({code})"),
                         query_code: code,
+                        orphan_registry_present: service_registry_exists(service_name),
                     });
                 }
             };

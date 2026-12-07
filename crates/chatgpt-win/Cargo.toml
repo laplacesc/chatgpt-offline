@@ -8,7 +8,6 @@ license.workspace = true
 chatgpt-core = { path = "../chatgpt-core" }
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]

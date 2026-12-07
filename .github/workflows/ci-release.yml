@@ -28,6 +28,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+          components: clippy
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
@@ -41,11 +42,14 @@ jobs:
       - name: Run Rust workspace tests (x64)
         run: cargo test --workspace --locked
 
+      - name: Lint Rust workspace (clippy, warnings denied)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Build portable Windows x64 executable
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
 
       - name: Build portable Windows arm64 executable
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol --target aarch64-pc-windows-msvc
+        run: cargo build --release --locked --target aarch64-pc-windows-msvc -p chatgpt-offline
 
       - name: Assemble portable ZIP packages & SHA256SUMS
         shell: pwsh

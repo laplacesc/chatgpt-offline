@@ -2,11 +2,9 @@
 pkg/*.msix
 pkg/*.msixbundle
 pkg/*.appx
-pkg/*.download/
 
 # Runtime logs & portable local config
 log/*.log
-logs/*.log
 config.json
 
 # Rust / Cargo build outputs
