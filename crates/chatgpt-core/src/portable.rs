@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::i18n::{Language, ThemeMode};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -45,10 +46,11 @@ impl PortableConfig {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let tmp = path.with_extension(format!("tmp-{}", Uuid::new_v4()));
         fs::write(&tmp, body)?;
-        if path.exists() {
-            let _ = fs::remove_file(path);
+        // `fs::rename` replaces an existing file atomically, so a crash never leaves no config.
+        if let Err(err) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
         }
-        fs::rename(&tmp, path)?;
         Ok(())
     }
 }
@@ -116,12 +118,11 @@ pub fn is_dir_writable(dir: &Path) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LogEntryMeta {
-    pub name: String,
-    pub path: PathBuf,
-    pub modified_epoch_ms: u64,
+pub struct LogEntrySummary {
+    pub file_name: String,
+    pub path: String,
     pub size_bytes: u64,
-    pub has_error: bool,
+    pub modified_epoch_secs: u64,
 }
 
 #[derive(Debug)]
@@ -156,35 +157,45 @@ impl RunLogger {
     }
 }
 
-pub fn list_logs(log_dir: &Path) -> Vec<LogEntryMeta> {
+pub fn list_logs(log_dir: &Path) -> Vec<LogEntrySummary> {
     let Ok(entries) = fs::read_dir(log_dir) else {
         return Vec::new();
     };
-    let mut items = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("log") {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let modified_epoch_ms = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let content = fs::read_to_string(&path).unwrap_or_default();
-        let has_error = content.contains("[ERROR]");
-        items.push(LogEntryMeta {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path,
-            modified_epoch_ms,
-            size_bytes: meta.len(),
-            has_error,
-        });
-    }
-    items.sort_by_key(|item| std::cmp::Reverse(item.modified_epoch_ms));
+    let mut items: Vec<LogEntrySummary> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("log") {
+                return None;
+            }
+            let meta = entry.metadata().ok().filter(|m| m.is_file())?;
+            let modified_epoch_secs = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Some(LogEntrySummary {
+                file_name: entry.file_name().to_string_lossy().into_owned(),
+                path: path.display().to_string(),
+                size_bytes: meta.len(),
+                modified_epoch_secs,
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        b.modified_epoch_secs
+            .cmp(&a.modified_epoch_secs)
+            .then_with(|| b.file_name.cmp(&a.file_name))
+    });
     items
+}
+
+/// Reads a log by bare file name, confined to `log_dir`. Names containing a path
+/// separator, a drive colon or `..` are rejected so the caller can never read outside the log directory.
+pub fn read_log_file(log_dir: &Path, name: &str) -> Result<String, AppError> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
+        return Err(AppError::Other(format!("Invalid log file name: {name}")));
+    }
+    Ok(fs::read_to_string(log_dir.join(name))?)
 }

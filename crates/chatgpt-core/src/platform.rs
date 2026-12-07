@@ -4,16 +4,16 @@ use crate::constants::{
 };
 use crate::downloader::AuthenticodeVerifier;
 use crate::error::AppError;
-use crate::i18n::{msg, Language};
+use crate::i18n::{msg, Language, MsgKey};
 use crate::msix::{
-    compare_msix_versions, read_msix_manifest, validate_license_xml,
-    verify_package_contract, MsixManifestInfo, SignatureInfo,
+    compare_msix_versions, read_msix_manifest, validate_license_xml, verify_package_contract,
 };
 use crate::portable::{PortablePaths, RunLogger};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DriveInfo {
@@ -34,6 +34,13 @@ pub struct InstalledPackage {
     pub version: String,
     pub publisher: String,
     pub install_location: Option<String>,
+    /// `false` when Windows reports the package in a non-Ok servicing state.
+    #[serde(default = "default_true")]
+    pub status_ok: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,6 +49,16 @@ pub struct ServiceStatus {
     pub state: String,
     /// Raw Win32 / SCM query return code (`0` = queried ok, `1060` = ERROR_SERVICE_DOES_NOT_EXIST, `1072` = marked for delete, `5` = access denied).
     pub query_code: u32,
+    /// The service key still exists under `HKLM\SYSTEM\CurrentControlSet\Services` although SCM no longer knows the service.
+    #[serde(default)]
+    pub orphan_registry_present: bool,
+}
+
+/// Blocking Windows Servicing reboot state. Routine `PendingFileRenameOperations` entries are deliberately not considered.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ServicingStatus {
+    pub pending_reboot: bool,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +79,8 @@ pub struct HostStatus {
     pub installed_packages: Vec<InstalledPackage>,
     pub provisioned_present: bool,
     pub service_status: ServiceStatus,
+    #[serde(default)]
+    pub servicing_status: ServicingStatus,
     pub drives: Vec<DriveInfo>,
     pub portable_paths: PortablePaths,
 }
@@ -110,7 +129,9 @@ pub struct UninstallInventory {
     pub provisioned_present: bool,
     pub service_status: ServiceStatus,
     pub running_owned_pids: Vec<u32>,
+    pub user_data_dir: Option<String>,
     pub user_data_exists: bool,
+    pub cli_config_dir: Option<String>,
     pub cli_config_exists: bool,
 }
 
@@ -240,29 +261,6 @@ pub fn is_app_owned_process_path(
     false
 }
 
-pub fn inspect_msix_package(
-    path: &Path,
-    host_arch: &str,
-    verifier: &dyn AuthenticodeVerifier,
-) -> Result<(MsixManifestInfo, SignatureInfo, u64), AppError> {
-    if !path.is_file() {
-        return Err(AppError::PackageNotFound {
-            dir: path.parent().unwrap_or(Path::new(".")).display().to_string(),
-        });
-    }
-    let size = fs::metadata(path)?.len();
-    if size < MIN_MSIX_SIZE_BYTES {
-        return Err(AppError::InvalidPackageFile {
-            path: path.display().to_string(),
-            size,
-        });
-    }
-    let manifest = read_msix_manifest(path)?;
-    let sig = verifier.verify_file(path)?;
-    verify_package_contract(&manifest, &sig, host_arch, false)?;
-    Ok((manifest, sig, size))
-}
-
 pub fn check_free_space(drive: &DriveInfo) -> Result<(), AppError> {
     if !drive.is_fixed {
         return Err(AppError::InvalidDrive {
@@ -284,6 +282,63 @@ pub fn check_free_space(drive: &DriveInfo) -> Result<(), AppError> {
         });
     }
     Ok(())
+}
+
+/// Stops before deployment when Windows needs a reboot first: the sandbox service is
+/// marked for deletion (SCM 1072), only its registry key remains, or Windows Servicing
+/// holds a blocking reboot lock.
+fn check_pending_reboot(status: &HostStatus) -> Result<(), AppError> {
+    let svc = &status.service_status;
+    let reason = if svc.query_code == 1072 {
+        format!("{APP_SERVICE_NAME} is marked for deletion (SCM 1072)")
+    } else if svc.orphan_registry_present && !svc.exists {
+        format!("Orphan registry entry for {APP_SERVICE_NAME} remains after service removal")
+    } else if status.servicing_status.pending_reboot {
+        format!(
+            "Windows Servicing reboot pending ({})",
+            status.servicing_status.reasons.join(", ")
+        )
+    } else {
+        return Ok(());
+    };
+    Err(AppError::PendingRebootRequired { reason })
+}
+
+/// Writes the sideloading policy only when it is off and the process can write HKLM.
+fn ensure_sideloading(adapter: &dyn PlatformAdapter, status: &HostStatus) -> Result<(), AppError> {
+    if status.is_elevated && !status.sideloading_enabled {
+        adapter.enable_sideloading()?;
+    }
+    Ok(())
+}
+
+const POST_DEPLOY_QUERY_ATTEMPTS: u32 = 3;
+const POST_DEPLOY_QUERY_DELAY: Duration = Duration::from_millis(500);
+
+/// Re-queries installed packages after a deployment operation; registration can lag briefly.
+fn verify_installed_after_deploy(adapter: &dyn PlatformAdapter) -> Result<InstalledPackage, AppError> {
+    for attempt in 1..=POST_DEPLOY_QUERY_ATTEMPTS {
+        if let Some(pkg) = adapter
+            .find_installed_packages()?
+            .into_iter()
+            .find(is_official_installed_package)
+        {
+            return Ok(pkg);
+        }
+        if attempt < POST_DEPLOY_QUERY_ATTEMPTS {
+            std::thread::sleep(POST_DEPLOY_QUERY_DELAY);
+        }
+    }
+    Err(AppError::DeploymentUnverified {
+        package: APP_PACKAGE_NAME.to_string(),
+    })
+}
+
+fn push_warning(warning: &mut Option<String>, new: String) {
+    *warning = Some(match warning.take() {
+        Some(prev) => format!("{prev} | {new}"),
+        None => new,
+    });
 }
 
 pub fn execute_install<F>(
@@ -342,6 +397,7 @@ where
             required: MIN_OS_BUILD,
         });
     }
+    check_pending_reboot(&status)?;
 
     let target_drive_root = match &req.install_drive {
         Some(d) => Some(normalize_drive_root(d)?),
@@ -369,7 +425,7 @@ where
     }
     let manifest = read_msix_manifest(&req.package_path)?;
     let sig = adapter.verify_file(&req.package_path)?;
-    verify_package_contract(&manifest, &sig, &status.arch, req.force)?;
+    verify_package_contract(&manifest, &sig, &status.arch)?;
 
     if manifest.requires_service_privilege && !status.is_elevated {
         return Err(AppError::ElevationRequired {
@@ -379,12 +435,11 @@ where
 
     // Step 3: Compare Existing Installation & Enforce Downgrade/Migration Policy
     emit_step(&mut logger, &mut on_event, 3, "plan", "Checking existing installation state...".to_string(), Some(30), "INFO");
-    let official_installed: Vec<InstalledPackage> = status
+    let existing = status
         .installed_packages
-        .into_iter()
-        .filter(is_official_installed_package)
-        .collect();
-    let existing = official_installed.first().cloned();
+        .iter()
+        .find(|p| is_official_installed_package(p))
+        .cloned();
 
     let mut is_downgrade = false;
     let mut action = "fresh_install".to_string();
@@ -416,7 +471,7 @@ where
                     if cur_root.as_deref() != Some(want_root.as_str()) {
                         action = "migrate_drive".to_string();
                         emit_step(&mut logger, &mut on_event, 4, "sideload", "Ensuring sideloading policy before drive migration...".to_string(), Some(45), "INFO");
-                        adapter.enable_sideloading()?;
+                        ensure_sideloading(adapter, &status)?;
                         emit_step(&mut logger, &mut on_event, 5, "deploy", format!("Migrating {} to {}", cur.full_name, want_root), Some(60), "INFO");
                         adapter.move_package_to_drive(&cur.full_name, want_root, &mut |pct| {
                             on_event(DeploymentStepEvent {
@@ -428,11 +483,7 @@ where
                                 level: "INFO".to_string(),
                             });
                         })?;
-                        let after = adapter.find_installed_packages()?;
-                        let final_loc = after
-                            .into_iter()
-                            .find(is_official_installed_package)
-                            .and_then(|p| p.install_location);
+                        let final_loc = verify_installed_after_deploy(adapter)?.install_location;
                         emit_step(&mut logger, &mut on_event, 6, "done", format!("Migrated ChatGPT {} to {}", cur.version, want_root), Some(100), "INFO");
                         return Ok(InstallResult {
                             action,
@@ -478,8 +529,8 @@ where
     }
 
     // Step 4: Sideloading Policy
-    emit_step(&mut logger, &mut on_event, 4, "sideload", "Checking and enabling AppModelUnlock sideloading policy...".to_string(), Some(42), "INFO");
-    adapter.enable_sideloading()?;
+    emit_step(&mut logger, &mut on_event, 4, "sideload", "Checking AppModelUnlock sideloading policy...".to_string(), Some(42), "INFO");
+    ensure_sideloading(adapter, &status)?;
 
     // Step 5: Deploy via PackageManager (in-place ForceUpdateFromAnyVersion on downgrade; never uninstall on downgrade failure)
     emit_step(&mut logger, &mut on_event, 5, "deploy", format!("Deploying {} v{} via Windows PackageManager...", manifest.name, manifest.version), Some(55), "INFO");
@@ -493,15 +544,23 @@ where
                 total_steps: 6,
                 phase: "deploy".to_string(),
                 message: format!("Installing MSIX package... {pct}%"),
-                progress_pct: Some(55 + (pct * 30 / 100)),
+                progress_pct: Some(55 + (u16::from(pct.min(100)) * 30 / 100) as u8),
                 level: "INFO".to_string(),
             });
         },
     )?;
 
+    // Confirm the package is really registered before reporting success.
+    let installed_after = verify_installed_after_deploy(adapter)?;
+    let mut warning: Option<String> = None;
+    if !installed_after.status_ok {
+        let w = "Installed package reports a non-Ok servicing status; a Windows reboot may be required.".to_string();
+        emit_step(&mut logger, &mut on_event, 5, "deploy", w.clone(), Some(85), "WARN");
+        warning = Some(w);
+    }
+
     // Step 6: Optional Machine-Wide Provisioning (skipped on downgrade or custom drive)
     let mut provisioned = false;
-    let mut warning: Option<String> = None;
     if req.skip_provision || is_downgrade || target_drive_root.is_some() {
         let reason = if is_downgrade {
             "skipped for in-place downgrade"
@@ -521,7 +580,7 @@ where
             Some(lic) => match validate_license_xml(lic) {
                 Ok(()) => Some(lic.clone()),
                 Err(err) => {
-                    warning = Some(format!("License XML invalid ({err}); skipped provisioning"));
+                    push_warning(&mut warning, format!("License XML invalid ({err}); skipped provisioning"));
                     None
                 }
             },
@@ -534,7 +593,7 @@ where
                     emit_step(&mut logger, &mut on_event, 6, "provision", "Machine-wide provisioning completed.".to_string(), Some(98), "INFO");
                 }
                 Err(err) => {
-                    warning = Some(format!("Provisioning failed (non-fatal): {err}"));
+                    push_warning(&mut warning, format!("Provisioning failed (non-fatal): {err}"));
                     emit_step(&mut logger, &mut on_event, 6, "provision", format!("Provisioning failed non-fatally: {err}"), Some(98), "WARN");
                 }
             }
@@ -543,9 +602,7 @@ where
         }
     }
 
-    let after = adapter.find_installed_packages()?;
-    let final_pkg = after.into_iter().find(is_official_installed_package);
-    let final_loc = final_pkg.as_ref().and_then(|p| p.install_location.clone());
+    let final_loc = installed_after.install_location;
     let final_drive = final_loc
         .as_deref()
         .and_then(extract_drive_root_from_path)
@@ -555,7 +612,7 @@ where
 
     Ok(InstallResult {
         action,
-        installed_version: manifest.version,
+        installed_version: installed_after.version,
         target_drive: final_drive,
         install_location: final_loc,
         provisioned,
@@ -584,14 +641,18 @@ pub fn collect_uninstall_inventory(
         .filter(|p| is_app_owned_process_path(p.exe_path.as_deref(), &p.exe_name, &roots))
         .map(|p| p.pid)
         .collect();
+    let user_data_dir = adapter.user_data_dir();
+    let cli_config_dir = adapter.cli_config_dir();
 
     Ok(UninstallInventory {
         installed_packages: official,
         provisioned_present: status.provisioned_present,
         service_status: status.service_status,
         running_owned_pids,
-        user_data_exists: adapter.user_data_dir().map(|p| p.exists()).unwrap_or(false),
-        cli_config_exists: adapter.cli_config_dir().map(|p| p.exists()).unwrap_or(false),
+        user_data_exists: user_data_dir.as_deref().is_some_and(Path::exists),
+        user_data_dir: user_data_dir.map(|p| p.display().to_string()),
+        cli_config_exists: cli_config_dir.as_deref().is_some_and(Path::exists),
+        cli_config_dir: cli_config_dir.map(|p| p.display().to_string()),
     })
 }
 
@@ -639,6 +700,24 @@ where
         .filter_map(|p| p.install_location.clone())
         .collect();
 
+    let owned_processes: Vec<ProcessRecord> = adapter
+        .list_processes()?
+        .into_iter()
+        .filter(|p| is_app_owned_process_path(p.exe_path.as_deref(), &p.exe_name, &verified_roots))
+        .collect();
+    if !owned_processes.is_empty() && !req.force {
+        let running: Vec<String> = owned_processes
+            .iter()
+            .map(|p| format!("{} ({})", p.exe_name, p.pid))
+            .collect();
+        return Err(AppError::UninstallBlocked {
+            reason: format!(
+                "ChatGPT processes are running: {}. Close them or use force.",
+                running.join(", ")
+            ),
+        });
+    }
+
     if status.service_status.exists {
         emit(
             1,
@@ -651,11 +730,9 @@ where
     }
     emit(1, "processes", "Scanning and stopping verified ChatGPT processes...".to_string(), Some(15), "INFO");
     let mut terminated_pids = Vec::new();
-    for proc_item in adapter.list_processes()? {
-        if is_app_owned_process_path(proc_item.exe_path.as_deref(), &proc_item.exe_name, &verified_roots) {
-            adapter.terminate_process(proc_item.pid)?;
-            terminated_pids.push(proc_item.pid);
-        }
+    for proc_item in owned_processes {
+        adapter.terminate_process(proc_item.pid)?;
+        terminated_pids.push(proc_item.pid);
     }
 
     // Step 2: Remove installed Appx packages & verify none remain before touching service/aliases
@@ -716,7 +793,7 @@ where
         }
     }
 
-    let firewall_notice = msg(lang, "firewall_preserved").to_string();
+    let firewall_notice = msg(lang, MsgKey::FirewallPreserved).to_string();
     if req.clean_firewall {
         emit(5, "firewall", firewall_notice.clone(), Some(98), "INFO");
     }

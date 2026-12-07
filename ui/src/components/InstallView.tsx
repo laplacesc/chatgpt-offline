@@ -1,422 +1,457 @@
-import React from "react";
-import { t } from "../i18n";
+import { useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { relationLabel, t } from "../i18n";
 import {
-  DeploymentStepEvent,
-  HostStatus,
-  InspectedPackage,
-  InstallResult,
-  Language,
-  StructuredError,
+  formatBytes,
+  type DeploymentStepEvent,
+  type HostStatus,
+  type InspectedPackage,
+  type InstallRequest,
+  type InstallResult,
+  type Language,
+  type StructuredError,
 } from "../types";
-import { IconFolder, IconShieldAlert, IconShieldCheck } from "./Icons";
+import { ActionBar } from "./ActionBar";
+import { CheckboxCard } from "./CheckboxCard";
+import {
+  AlertIcon,
+  DriveIcon,
+  FileTextIcon,
+  PackageIcon,
+  RocketIcon,
+  ShieldCheckIcon,
+} from "./Icons";
+import { TaskProgressDrawer } from "./TaskProgressDrawer";
 
 interface Props {
-  lang: Language;
   host: HostStatus;
-  pkg: InspectedPackage | null;
-  dragActive: boolean;
+  lang: Language;
+  selectedPkg: InspectedPackage | null;
+  detectError: string | null;
   selectedDrive: string;
-  onSelectDrive: (drive: string) => void;
-  force: boolean;
-  onToggleForce: (v: boolean) => void;
-  skipProvision: boolean;
-  onToggleSkipProvision: (v: boolean) => void;
-  allowDowngrade: boolean;
-  onToggleAllowDowngrade: (v: boolean) => void;
-  onBrowse: () => void;
-  onInstall: () => void;
+  onDriveChange: (drive: string) => void;
+  onInspectPackage: (path: string) => Promise<void>;
+  onInstall: (req: InstallRequest) => Promise<void>;
   busy: boolean;
   steps: DeploymentStepEvent[];
-  result: InstallResult | null;
-  error: StructuredError | null;
-  platformSupported: boolean;
+  installResult: InstallResult | null;
+  installError: StructuredError | null;
 }
 
 const THREE_GIB = 3 * 1024 * 1024 * 1024;
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export const InstallView: React.FC<Props> = ({
-  lang,
+export function InstallView({
   host,
-  pkg,
-  dragActive,
+  lang,
+  selectedPkg,
+  detectError,
   selectedDrive,
-  onSelectDrive,
-  force,
-  onToggleForce,
-  skipProvision,
-  onToggleSkipProvision,
-  allowDowngrade,
-  onToggleAllowDowngrade,
-  onBrowse,
+  onDriveChange,
+  onInspectPackage,
   onInstall,
   busy,
   steps,
-  result,
-  error,
-  platformSupported,
-}) => {
-  const dict = t(lang);
-  const existing = host.installed_packages[0];
-  const existingDrive = existing?.install_location?.slice(0, 3) ?? "C:\\";
+  installResult,
+  installError,
+}: Props) {
+  const s = t(lang);
+  const [force, setForce] = useState(false);
+  const [skipProvision, setSkipProvision] = useState(false);
+  const [allowDowngrade, setAllowDowngrade] = useState(false);
 
-  const stepLabels = [
-    { num: 1, label: dict.stepPreflight },
-    { num: 2, label: dict.stepVerify },
-    { num: 3, label: dict.stepPlan },
-    { num: 4, label: dict.stepSideload },
-    { num: 5, label: dict.stepDeploy },
-    { num: 6, label: dict.stepProvision },
-  ];
-  const currentStep = steps.length > 0 ? steps[steps.length - 1].step : 0;
-  const lastEvent = steps.length > 0 ? steps[steps.length - 1] : null;
-
-  const isDowngrade = pkg?.version_relation === "downgrade";
-  const isMigrate =
-    pkg?.version_relation === "same" &&
-    selectedDrive &&
-    existing &&
-    !existingDrive.toUpperCase().startsWith(selectedDrive.slice(0, 2).toUpperCase());
-
-  let ctaLabel: string = dict.btnInstall;
-  if (busy) {
-    ctaLabel = dict.btnWorking;
-  } else if (pkg) {
-    if (isMigrate) {
-      ctaLabel = `${dict.btnMigrate} ${selectedDrive.slice(0, 2)}`;
-    } else if (pkg.version_relation === "upgrade") {
-      ctaLabel = dict.btnUpgrade;
-    } else if (pkg.version_relation === "downgrade") {
-      ctaLabel = dict.btnDowngrade;
-    } else if (pkg.version_relation === "same" && force) {
-      ctaLabel = dict.btnReinstall;
+  const pickFile = async () => {
+    const file = await open({
+      multiple: false,
+      filters: [{ name: "MSIX Package", extensions: ["msix", "msixbundle"] }],
+    });
+    if (typeof file === "string") {
+      await onInspectPackage(file);
     }
-  }
+  };
 
-  const chosenDriveObj = host.drives.find((d) => d.root === selectedDrive);
-  const lowSpace = chosenDriveObj ? chosenDriveObj.free_bytes < THREE_GIB : false;
+  const fixedDrives = host.drives.filter((d) => d.is_fixed);
+  const installedLocation = host.installed_packages[0]?.install_location ?? null;
+  const installedDriveLetter =
+    installedLocation && /^[A-Za-z]:/.test(installedLocation)
+      ? installedLocation[0].toUpperCase()
+      : null;
+
+  const isDowngradeBlocked = selectedPkg?.relation === "downgrade" && !allowDowngrade;
+  const targetDrive = selectedDrive
+    ? fixedDrives.find((d) => selectedDrive.toUpperCase().startsWith(d.letter.toUpperCase()))
+    : undefined;
+  const driveIssue = !targetDrive
+    ? s.driveUnavailable
+    : targetDrive.file_system.toUpperCase() !== "NTFS"
+      ? s.driveNonNtfs
+      : targetDrive.free_bytes < THREE_GIB
+        ? s.driveLow
+        : null;
   const canInstall =
     !busy &&
-    !!pkg &&
-    pkg.trusted &&
-    !lowSpace &&
-    (!isDowngrade || force || allowDowngrade) &&
-    platformSupported;
+    selectedPkg !== null &&
+    selectedPkg.trusted &&
+    !isDowngradeBlocked &&
+    driveIssue === null;
+
+  const isMigrate =
+    selectedPkg?.relation === "same" &&
+    targetDrive !== undefined &&
+    installedDriveLetter !== null &&
+    targetDrive.letter.toUpperCase() !== installedDriveLetter;
+
+  const actionLabel = busy
+    ? s.installingBtn
+    : !selectedPkg
+      ? s.installBtn
+      : isMigrate
+        ? `${s.migrateBtn} ${targetDrive.root}`
+        : selectedPkg.relation === "upgrade"
+          ? s.upgradeBtn
+          : selectedPkg.relation === "downgrade"
+            ? s.downgradeBtn
+            : selectedPkg.relation === "same" && force
+              ? s.reinstallBtn
+              : s.installBtn;
+
+  const relationText = selectedPkg
+    ? selectedPkg.installed_version &&
+      (selectedPkg.relation === "upgrade" || selectedPkg.relation === "downgrade")
+      ? `${relationLabel(selectedPkg.relation, lang)} (${selectedPkg.installed_version} → ${selectedPkg.manifest.version})`
+      : relationLabel(selectedPkg.relation, lang)
+    : "";
+
+  const actionSummary = !selectedPkg ? (
+    <span>{s.summaryNoPkg}</span>
+  ) : !selectedPkg.trusted ? (
+    <span className="text-[var(--status-danger)] font-medium">{s.summaryUntrusted}</span>
+  ) : isDowngradeBlocked ? (
+    <span className="text-[var(--status-warn)] font-medium">{s.summaryDowngradeBlocked}</span>
+  ) : driveIssue ? (
+    <span className="text-[var(--status-warn)] font-medium truncate">
+      {s.summaryDriveBlocked}{" "}
+      <strong className="font-mono-tabular">{selectedDrive || "—"}</strong>
+      {" · "}
+      {driveIssue}
+    </span>
+  ) : (
+    <span className="truncate">
+      {s.summaryTarget}:{" "}
+      <strong className="font-mono-tabular text-[var(--ink-primary)]">{selectedDrive}</strong>
+      {" · "}
+      {relationLabel(selectedPkg.relation, lang)}{" "}
+      <strong className="font-mono-tabular text-[var(--ink-primary)]">
+        {selectedPkg.manifest.version}
+      </strong>
+      {selectedPkg.manifest.requires_service_elevation && !host.is_elevated && (
+        <>
+          {" · "}
+          <span>{s.summaryNeedsAdmin}</span>
+        </>
+      )}
+    </span>
+  );
 
   return (
-    <div className="flex flex-col justify-between h-full gap-3.5">
-      {/* Top 4 compact status pills */}
-      <div className="grid grid-cols-4 gap-2">
-        <div className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/40 flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              host.os_build >= 19041 ? "bg-emerald-500" : "bg-amber-500"
-            }`}
-          />
-          <span className="font-mono-tech text-[11px] text-zinc-700 dark:text-zinc-300 truncate">
-            {dict.osBuild} {host.os_build || "N/A"} ({host.arch})
-          </span>
-        </div>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Main Scrollable Workspace */}
+      <div className="flex-1 min-h-0 overflow-y-auto cw-scroll px-6 py-5 space-y-5">
+        {host.servicing_status.pending_reboot && (
+          <div className="rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-soft)] px-4 py-2.5 text-xs text-[var(--status-warn)] flex items-center gap-2.5">
+            <AlertIcon className="w-4 h-4 shrink-0" />
+            <span>{s.servicingPending}</span>
+          </div>
+        )}
 
-        <div className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/40 flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              existing ? "bg-emerald-500" : "bg-zinc-400"
-            }`}
-          />
-          <span className="font-mono-tech text-[11px] text-zinc-700 dark:text-zinc-300 truncate">
-            {existing
-              ? `${dict.installedPrefix} v${existing.version}`
-              : dict.notInstalled}
-          </span>
-        </div>
-
-        <div className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/40 flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              host.sideloading_enabled ? "bg-emerald-500" : "bg-amber-500"
-            }`}
-          />
-          <span className="text-[11px] text-zinc-700 dark:text-zinc-300 truncate">
-            {host.sideloading_enabled ? dict.sideloadOn : dict.sideloadOff}
-          </span>
-        </div>
-
-        <div className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/40 flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              host.service_status.state === "Running"
-                ? "bg-emerald-500"
-                : host.service_status.query_code === 1060
-                ? "bg-zinc-400"
-                : "bg-amber-500"
-            }`}
-          />
-          <span className="text-[11px] text-zinc-700 dark:text-zinc-300 truncate">
-            {host.service_status.state === "Running"
-              ? dict.serviceRunning
-              : host.service_status.query_code === 1060
-              ? dict.serviceNotFound
-              : dict.serviceStopped}
-          </span>
-        </div>
-      </div>
-
-      {/* Dropzone & Verified Package Card */}
-      <div
-        className={`rounded-xl border-2 border-dashed p-4 transition-colors flex flex-col gap-3 ${
-          dragActive
-            ? "border-[#10A37F] bg-[#10A37F]/10"
-            : "border-zinc-300 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-950/30 hover:border-[#10A37F]/60"
-        }`}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-[#10A37F]/10 border border-[#10A37F]/25 flex items-center justify-center shrink-0 text-[#10A37F]">
-              <IconShieldCheck className="w-6 h-6" />
+        {/* Section A: Offline Package */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h2 className="text-[14px] font-semibold text-[var(--ink-primary)] shrink-0">
+                {s.pkgCardTitle}
+              </h2>
+              <span className="text-xs text-[var(--ink-muted)] truncate">{s.pkgDropHint}</span>
             </div>
-            <div className="min-w-0">
-              {pkg ? (
-                <>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 font-mono-tech truncate">
-                      {pkg.file_name}
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-mono-tech bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-                      {formatBytes(pkg.size_bytes)}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={pickFile}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel)] hover:bg-[var(--surface-well)] text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50 transition"
+            >
+              <FileTextIcon className="w-3.5 h-3.5 text-[var(--ink-secondary)]" />
+              <span>{s.pkgPickBtn}</span>
+            </button>
+          </div>
+
+          {selectedPkg ? (
+            <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 space-y-3.5">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0 mt-0.5">
+                  <PackageIcon className="w-5 h-5" />
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[15px] font-semibold text-[var(--ink-primary)]">
+                      {selectedPkg.manifest.display_name || selectedPkg.manifest.name}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-mono-tech bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-                      v{pkg.manifest.version} ({pkg.manifest.processor_architecture})
+
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium font-mono-tabular ${
+                        selectedPkg.relation === "downgrade"
+                          ? "bg-[var(--status-warn-soft)] text-[var(--status-warn)]"
+                          : "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      }`}
+                    >
+                      {relationText}
+                    </span>
+
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        selectedPkg.trusted
+                          ? "bg-[var(--status-success-soft)] text-[var(--status-success)]"
+                          : "bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                      }`}
+                    >
+                      {selectedPkg.trusted ? (
+                        <ShieldCheckIcon className="w-3.5 h-3.5" />
+                      ) : (
+                        <AlertIcon className="w-3.5 h-3.5" />
+                      )}
+                      <span>{selectedPkg.trusted ? s.pkgTrustValid : s.pkgTrustInvalid}</span>
                     </span>
                   </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono-tech truncate">
-                    {pkg.path}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <h2 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-                    {dict.dropHereTitle}
-                  </h2>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    {dict.dropHereSub}
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onBrowse}
-            className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <IconFolder className="w-3.5 h-3.5" />
-            <span>{dict.browse}</span>
-          </button>
-        </div>
-
-        {pkg && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800">
-            <div className="flex items-center gap-2 flex-wrap">
-              {pkg.trusted ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs font-medium text-emerald-800 dark:text-emerald-300">
-                  <IconShieldCheck className="w-3.5 h-3.5" />
-                  {dict.verifiedPublisher}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs font-medium text-red-700 dark:text-red-300">
-                  <IconShieldAlert className="w-3.5 h-3.5" />
-                  {dict.untrustedPackage}: {pkg.trust_error?.message ?? pkg.signature.status}
-                </span>
-              )}
-
-              {pkg.manifest.requires_service_privilege && (
-                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {dict.elevationNote}
-                </span>
-              )}
-            </div>
-
-            <span
-              className={`px-2.5 py-1 rounded-full text-xs font-medium border ${
-                pkg.version_relation === "downgrade"
-                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300"
-                  : pkg.version_relation === "upgrade"
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300"
-                  : "bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300"
-              }`}
-            >
-              {pkg.version_relation === "upgrade"
-                ? `${dict.relUpgrade} (${pkg.existing_version} → ${pkg.manifest.version})`
-                : pkg.version_relation === "downgrade"
-                ? `${dict.relDowngrade} (${pkg.existing_version} → ${pkg.manifest.version})`
-                : pkg.version_relation === "same"
-                ? dict.relSame
-                : dict.relFresh}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Drive & Options Panel */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/30 p-3.5 space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 shrink-0">
-            {dict.targetDrive}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            {(host.drives.length > 0
-              ? host.drives
-              : [
-                  {
-                    letter: "C",
-                    root: "C:\\",
-                    volume_name: "System",
-                    file_system: "NTFS",
-                    is_fixed: true,
-                    free_bytes: 20 * 1024 * 1024 * 1024,
-                    total_bytes: 100 * 1024 * 1024 * 1024,
-                  },
-                ]
-            ).map((d) => {
-              const disabled = d.file_system.toUpperCase() !== "NTFS" || d.free_bytes < THREE_GIB;
-              const active = selectedDrive === d.root;
-              return (
-                <button
-                  key={d.root}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onSelectDrive(d.root)}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono-tech transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                    active
-                      ? "border-[#10A37F] bg-[#10A37F]/10 text-[#10A37F] font-semibold"
-                      : "border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400"
-                  }`}
-                >
-                  {d.letter}: ({formatBytes(d.free_bytes)} {dict.freeSpaceLabel})
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-5 pt-2 border-t border-zinc-200/70 dark:border-zinc-800 text-xs">
-          <label className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={force}
-              onChange={(e) => onToggleForce(e.target.checked)}
-              className="accent-[#10A37F] rounded"
-            />
-            <span>{dict.forceReinstall}</span>
-          </label>
-
-          <label className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={skipProvision}
-              onChange={(e) => onToggleSkipProvision(e.target.checked)}
-              className="accent-[#10A37F] rounded"
-            />
-            <span>{dict.skipProvision}</span>
-          </label>
-
-          {isDowngrade && !force && (
-            <label className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allowDowngrade}
-                onChange={(e) => onToggleAllowDowngrade(e.target.checked)}
-                className="accent-amber-600 rounded"
-              />
-              <span>{dict.allowDowngrade}</span>
-            </label>
-          )}
-        </div>
-      </div>
-
-      {/* 6-step deployment stepper + error/success + CTA */}
-      <div className="space-y-3">
-        <div className="grid grid-cols-6 gap-1.5">
-          {stepLabels.map((s) => {
-            const done = result ? true : currentStep > s.num;
-            const active = !result && busy && currentStep === s.num;
-            return (
-              <div
-                key={s.num}
-                className={`px-2 py-1.5 rounded-lg border text-center transition-colors ${
-                  done
-                    ? "border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
-                    : active
-                    ? "border-[#10A37F] bg-[#10A37F]/10 text-[#10A37F] font-semibold"
-                    : "border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/30 text-zinc-500 dark:text-zinc-400"
-                }`}
-              >
-                <div className="font-mono-tech text-[10px]">0{s.num}</div>
-                <div className="text-[11px] truncate">{s.label}</div>
+                  <div className="text-xs font-mono-tabular text-[var(--ink-muted)] truncate select-text" title={selectedPkg.path}>
+                    {selectedPkg.path} · {formatBytes(selectedPkg.size_bytes)}
+                  </div>
+                </div>
               </div>
-            );
-          })}
-        </div>
 
-        {lastEvent && busy && (
-          <div className="space-y-1">
-            <div className="flex justify-between text-[11px] text-zinc-600 dark:text-zinc-400 font-mono-tech">
-              <span className="truncate">{lastEvent.message}</span>
-              <span>{lastEvent.progress_pct ?? 0}%</span>
+              {/* 3-Column Metadata Tiles */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl bg-[var(--surface-well)]/75 border border-[var(--border-hairline)]/70 px-3 py-2">
+                  <div className="text-[11px] text-[var(--ink-muted)]">{s.pkgVersion}</div>
+                  <div className="text-xs font-mono-tabular font-semibold text-[var(--ink-primary)] mt-0.5 truncate">
+                    {selectedPkg.manifest.version} ({selectedPkg.manifest.architecture})
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[var(--surface-well)]/75 border border-[var(--border-hairline)]/70 px-3 py-2">
+                  <div className="text-[11px] text-[var(--ink-muted)]">{s.pkgInstalled}</div>
+                  <div className="text-xs font-mono-tabular font-semibold text-[var(--ink-primary)] mt-0.5 truncate">
+                    {selectedPkg.installed_version ?? s.pkgNotInstalled}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[var(--surface-well)]/75 border border-[var(--border-hairline)]/70 px-3 py-2">
+                  <div className="text-[11px] text-[var(--ink-muted)]">{s.pkgServiceReq}</div>
+                  <div
+                    className={`text-xs font-medium mt-0.5 truncate ${
+                      selectedPkg.manifest.requires_service_elevation
+                        ? "text-[var(--accent)]"
+                        : "text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    {selectedPkg.manifest.requires_service_elevation
+                      ? s.pkgServiceNote
+                      : s.pkgServiceNone}
+                  </div>
+                </div>
+              </div>
+
+              {selectedPkg.trust_error && (
+                <div className="rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)] flex items-start gap-2">
+                  <AlertIcon className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{selectedPkg.trust_error}</span>
+                </div>
+              )}
             </div>
-            <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
-              <div
-                className="h-full bg-[#10A37F] transition-all duration-200"
-                style={{ width: `${lastEvent.progress_pct ?? 10}%` }}
-              />
+          ) : (
+            <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] px-6 py-8 text-center space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-[var(--surface-well)] text-[var(--ink-muted)] mx-auto flex items-center justify-center">
+                <PackageIcon className="w-5 h-5" />
+              </div>
+              <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                {detectError ? `${s.pkgNone} — ${detectError}` : s.pkgNone}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">{s.pkgDropHint}</div>
             </div>
-          </div>
-        )}
+          )}
+        </section>
 
-        {error && (
-          <div className="px-3 py-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
-            <div className="font-semibold font-mono-tech">
-              [{error.code}] {error.hresult ? `(${error.hresult}) ` : ""}
-              {error.message}
+        {/* Section B: Target Drive Cards */}
+        <section className="space-y-2.5">
+          <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">{s.driveTitle}</h2>
+          {fixedDrives.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] px-4 py-3 text-xs text-[var(--ink-muted)]">
+              {s.driveNone}
             </div>
-            {error.hint && <div className="mt-0.5 opacity-90">{error.hint}</div>}
-          </div>
-        )}
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+              {fixedDrives.map((d) => {
+                const isNtfs = d.file_system.toUpperCase() === "NTFS";
+                const hasSpace = d.free_bytes >= THREE_GIB;
+                const disabled = !isNtfs || !hasSpace || busy;
+                const active = targetDrive?.root === d.root;
+                const isInstalledHere =
+                  installedDriveLetter !== null &&
+                  d.letter.toUpperCase() === installedDriveLetter;
+                const usedPct =
+                  d.total_bytes > 0
+                    ? Math.min(100, Math.max(2, ((d.total_bytes - d.free_bytes) / d.total_bytes) * 100))
+                    : 0;
 
-        {result && !error && (
-          <div className="px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
-            <span>
-              {dict.installSuccess}: v{result.installed_version} ({result.action})
-              {result.warning ? ` — ${result.warning}` : ""}
-            </span>
-            {result.target_drive && (
-              <span className="font-mono-tech">{result.target_drive}</span>
-            )}
-          </div>
-        )}
+                return (
+                  <button
+                    key={d.root}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onDriveChange(d.root)}
+                    className={`text-left rounded-xl border p-3.5 space-y-2.5 transition ${
+                      active
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/25"
+                        : "border-[var(--border-hairline)] bg-[var(--surface-panel)] hover:border-[var(--border-strong)]"
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink-primary)] min-w-0 truncate">
+                        <DriveIcon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? "text-[var(--accent)]" : "text-[var(--ink-muted)]"
+                          }`}
+                        />
+                        <span className="truncate">
+                          {d.root} {d.volume_name ? `(${d.volume_name})` : ""}
+                        </span>
+                      </span>
 
-        <div className="flex items-center justify-between pt-1">
-          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-tech truncate">
-            {lowSpace ? dict.lowSpaceWarn : host.portable_paths.pkg_dir}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isInstalledHere && (
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)] text-[10px] font-medium whitespace-nowrap">
+                            {s.driveInstalledHere}
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--surface-panel)] text-[10px] font-mono-tabular text-[var(--ink-muted)]">
+                          {d.file_system}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Usage Bar */}
+                    <div className="h-1.5 rounded-full bg-[var(--surface-well)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          active ? "bg-[var(--accent)]" : "bg-[var(--ink-secondary)]/70"
+                        }`}
+                        style={{ width: `${usedPct.toFixed(1)}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular">
+                      <span className="text-[var(--ink-secondary)]">
+                        {formatBytes(d.free_bytes)} {s.driveFree} / {formatBytes(d.total_bytes)}
+                      </span>
+                      {!isNtfs && (
+                        <span className="text-[var(--status-danger)] font-sans font-medium">
+                          {s.driveNonNtfs}
+                        </span>
+                      )}
+                      {isNtfs && !hasSpace && (
+                        <span className="text-[var(--status-warn)] font-sans font-medium">
+                          {s.driveLow}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Section C: Deployment Options */}
+        <section className="space-y-2.5">
+          <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">
+            {s.deployOptionsTitle}
+          </h2>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+            <CheckboxCard
+              checked={force}
+              disabled={busy}
+              onChange={setForce}
+              title={s.optForce}
+            />
+            <CheckboxCard
+              checked={skipProvision}
+              disabled={busy}
+              onChange={setSkipProvision}
+              title={s.optSkipProvision}
+            />
           </div>
+
+          {selectedPkg?.relation === "downgrade" && (
+            <CheckboxCard
+              checked={allowDowngrade}
+              disabled={busy}
+              onChange={setAllowDowngrade}
+              title={s.optAllowDowngrade}
+              tone="warn"
+            />
+          )}
+        </section>
+      </div>
+
+      {/* Docked Collapsible 6-Step Progress Drawer */}
+      <TaskProgressDrawer
+        lang={lang}
+        busy={busy}
+        steps={steps}
+        stepLabels={s.installStepLabels}
+        error={installError}
+        successContent={
+          installResult ? (
+            <>
+              <div className="font-semibold text-[var(--status-success)]">
+                {s.installSuccess} — ChatGPT v{installResult.installed_version} ({installResult.action})
+              </div>
+              {installResult.install_location && (
+                <div className="font-mono-tabular text-[11px] text-[var(--ink-secondary)] break-all select-text">
+                  {installResult.install_location}
+                </div>
+              )}
+              {installResult.warning && (
+                <div className="text-[var(--status-warn)]">{installResult.warning}</div>
+              )}
+            </>
+          ) : null
+        }
+      />
+
+      {/* Sticky Bottom Action Bar */}
+      <ActionBar
+        summary={actionSummary}
+        actions={
           <button
             type="button"
             disabled={!canInstall}
-            onClick={onInstall}
-            className="px-5 py-2.5 rounded-lg bg-[#10A37F] hover:bg-[#0d8c6d] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            onClick={() =>
+              selectedPkg &&
+              onInstall({
+                package_path: selectedPkg.path,
+                install_drive: selectedDrive || null,
+                force,
+                skip_provision: skipProvision,
+                allow_downgrade: allowDowngrade,
+              })
+            }
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--on-accent)] disabled:opacity-45 disabled:cursor-not-allowed transition shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
           >
-            {ctaLabel}
+            <RocketIcon className="w-4 h-4" />
+            <span>{actionLabel}</span>
           </button>
-        </div>
-      </div>
+        }
+      />
     </div>
   );
-};
+}

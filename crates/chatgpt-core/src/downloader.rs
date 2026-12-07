@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -96,7 +96,7 @@ pub fn validate_existing_pair(
     }
     let manifest = read_msix_manifest(msix_path)?;
     let sig = verifier.verify_file(msix_path)?;
-    verify_package_contract(&manifest, &sig, expected_arch, false)?;
+    verify_package_contract(&manifest, &sig, expected_arch)?;
     validate_license_xml(license_path)?;
     Ok((manifest.version, meta.len()))
 }
@@ -142,6 +142,7 @@ where
 
     let client = reqwest::Client::builder()
         .user_agent("ChatGPT-Offline/1.0")
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| AppError::DownloadFailed {
             stage: "init".to_string(),
@@ -151,7 +152,7 @@ where
     let stage_msix = stage_dir.join(format!("ChatGPT-{norm_arch}.msix"));
     let stage_license = stage_dir.join("ChatGPT-License.xml");
 
-    // 1. HEAD precheck for MSIX size
+    // 1. Best-effort HEAD precheck for MSIX size
     let expected_msix_len = head_content_length(&client, msix_url, &cancel).await?;
     if let Some(len) = expected_msix_len {
         if len < endpoints.min_msix_size_bytes {
@@ -222,7 +223,7 @@ where
         stage: "signature".to_string(),
         reason: e.to_string(),
     })?;
-    verify_package_contract(&manifest, &sig, norm_arch, false).map_err(|e| AppError::DownloadFailed {
+    verify_package_contract(&manifest, &sig, norm_arch).map_err(|e| AppError::DownloadFailed {
         stage: "signature".to_string(),
         reason: e.to_string(),
     })?;
@@ -268,6 +269,10 @@ where
     })
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Best-effort size probe: a failed or non-2xx HEAD yields an unknown size instead of
+/// failing the download, since some CDNs reject HEAD while serving GET normally.
 async fn head_content_length(
     client: &reqwest::Client,
     url: &str,
@@ -275,16 +280,13 @@ async fn head_content_length(
 ) -> Result<Option<u64>, AppError> {
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err(AppError::DownloadCancelled),
-        res = client.head(url).send() => res.map_err(|e| AppError::DownloadFailed {
-            stage: "transfer".to_string(),
-            reason: e.to_string(),
-        })?,
+        res = client.head(url).send() => res,
+    };
+    let Ok(resp) = resp else {
+        return Ok(None);
     };
     if !resp.status().is_success() {
-        return Err(AppError::DownloadFailed {
-            stage: "transfer".to_string(),
-            reason: format!("HEAD {url} returned HTTP {}", resp.status()),
-        });
+        return Ok(None);
     }
     let len = resp
         .headers()

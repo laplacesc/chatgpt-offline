@@ -2,18 +2,21 @@ use chatgpt_core::downloader::{
     download_official_artifacts, AuthenticodeVerifier, DownloadEndpoints, DownloadProgressEvent,
     DownloadRequest, DownloadResult,
 };
-use chatgpt_core::error::StructuredError;
+use chatgpt_core::error::{AppError, StructuredError};
 use chatgpt_core::i18n::{Language, ThemeMode};
 use chatgpt_core::msix::{
     compare_msix_versions, discover_local_package, read_msix_manifest, verify_package_contract,
     MsixManifestInfo, SignatureInfo,
 };
 use chatgpt_core::platform::{
-    collect_uninstall_inventory, execute_install, execute_uninstall, is_official_installed_package,
-    DeploymentStepEvent, HostStatus, InstallRequest, InstallResult, PlatformAdapter,
-    UninstallInventory, UninstallRequest, UninstallResult,
+    collect_uninstall_inventory, execute_install, execute_uninstall, extract_drive_root_from_path,
+    is_official_installed_package, DeploymentStepEvent, HostStatus, InstallRequest, InstallResult,
+    PlatformAdapter, ServiceStatus, ServicingStatus, UninstallInventory, UninstallRequest,
+    UninstallResult,
 };
-use chatgpt_core::portable::{PortableConfig, PortablePaths};
+use chatgpt_core::portable::{
+    list_logs as list_log_files, read_log_file, LogEntrySummary, PortableConfig, PortablePaths,
+};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fs;
@@ -50,14 +53,6 @@ pub struct BootstrapState {
     pub platform_supported: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct LogEntrySummary {
-    pub file_name: String,
-    pub path: String,
-    pub size_bytes: u64,
-    pub modified_epoch_secs: u64,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct DownloadRequestPayload {
     pub arch: String,
@@ -82,9 +77,7 @@ fn inspect_package_impl(
     lang: Language,
 ) -> Result<InspectedPackage, StructuredError> {
     let adapter = current_adapter();
-    let meta = fs::metadata(path).map_err(|e| {
-        chatgpt_core::error::AppError::Io(e).to_structured(lang)
-    })?;
+    let meta = fs::metadata(path).map_err(|e| AppError::Io(e).to_structured(lang))?;
     let manifest = read_msix_manifest(path).map_err(|e| e.to_structured(lang))?;
     let signature = adapter.verify_file(path).unwrap_or_else(|e| SignatureInfo {
         valid: false,
@@ -96,7 +89,7 @@ fn inspect_package_impl(
     let host_arch = host
         .map(|h| h.arch.as_str())
         .unwrap_or(&manifest.processor_architecture);
-    let trust_res = verify_package_contract(&manifest, &signature, host_arch, false);
+    let trust_res = verify_package_contract(&manifest, &signature, host_arch);
     let (trusted, trust_error) = match trust_res {
         Ok(()) => (true, None),
         Err(e) => (false, Some(e.to_structured(lang))),
@@ -117,7 +110,7 @@ fn inspect_package_impl(
             let drv = cur
                 .install_location
                 .as_deref()
-                .and_then(|p| p.get(0..2).map(|s| format!("{s}\\")));
+                .and_then(extract_drive_root_from_path);
             (rel.to_string(), Some(cur.version.clone()), drv)
         }
         None => ("fresh".to_string(), None, None),
@@ -159,11 +152,13 @@ pub async fn get_app_bootstrap(state: State<'_, AppState>) -> Result<BootstrapSt
                 sideloading_enabled: false,
                 installed_packages: Vec::new(),
                 provisioned_present: false,
-                service_status: chatgpt_core::platform::ServiceStatus {
+                service_status: ServiceStatus {
                     exists: false,
                     state: "Unavailable".to_string(),
                     query_code: 0,
+                    orphan_registry_present: false,
                 },
+                servicing_status: ServicingStatus::default(),
                 drives: Vec::new(),
                 portable_paths: paths.clone(),
             },
@@ -210,9 +205,9 @@ pub async fn update_config(
     cfg.theme = theme;
     cfg.default_drive = default_drive;
     cfg.last_download_arch = last_download_arch;
-    if !state.paths.read_only_mode {
-        let _ = cfg.save(&state.paths.config_path);
-    }
+    // In read-only mode `config_path` already points at the writable temp fallback.
+    cfg.save(&state.paths.config_path)
+        .map_err(|e| AppError::Io(e).to_structured(language))?;
     Ok(cfg.clone())
 }
 
@@ -252,7 +247,7 @@ pub async fn start_install(
         execute_install(&adapter, &paths, &req, emit_ev).map_err(|e| e.to_structured(lang))
     })
     .await
-    .map_err(|e| chatgpt_core::error::AppError::Other(e.to_string()).to_structured(lang))?
+    .map_err(|e| AppError::Other(e.to_string()).to_structured(lang))?
 }
 
 #[tauri::command]
@@ -350,44 +345,17 @@ pub async fn start_uninstall(
             .map_err(|e| e.to_structured(lang))
     })
     .await
-    .map_err(|e| chatgpt_core::error::AppError::Other(e.to_string()).to_structured(lang))?
+    .map_err(|e| AppError::Other(e.to_string()).to_structured(lang))?
 }
 
 #[tauri::command]
 pub async fn list_logs(state: State<'_, AppState>) -> Result<Vec<LogEntrySummary>, StructuredError> {
-    let lang = state.config.lock().unwrap().language;
-    let dir = &state.paths.log_dir;
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    let entries = fs::read_dir(dir).map_err(|e| chatgpt_core::error::AppError::Io(e).to_structured(lang))?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("log") {
-            if let Ok(meta) = entry.metadata() {
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                out.push(LogEntrySummary {
-                    file_name: entry.file_name().to_string_lossy().to_string(),
-                    path: p.display().to_string(),
-                    size_bytes: meta.len(),
-                    modified_epoch_secs: modified,
-                });
-            }
-        }
-    }
-    out.sort_by_key(|item| std::cmp::Reverse(item.modified_epoch_secs));
-    Ok(out)
+    Ok(list_log_files(&state.paths.log_dir))
 }
 
+/// Reads one log by bare file name; anything that could escape the log directory is rejected.
 #[tauri::command]
-pub async fn read_log(state: State<'_, AppState>, path: String) -> Result<String, StructuredError> {
+pub async fn read_log(state: State<'_, AppState>, name: String) -> Result<String, StructuredError> {
     let lang = state.config.lock().unwrap().language;
-    let p = PathBuf::from(path);
-    fs::read_to_string(&p).map_err(|e| chatgpt_core::error::AppError::Io(e).to_structured(lang))
+    read_log_file(&state.paths.log_dir, &name).map_err(|e| e.to_structured(lang))
 }

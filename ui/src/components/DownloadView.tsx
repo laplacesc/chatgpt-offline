@@ -1,247 +1,347 @@
-import React from "react";
+import { useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { t } from "../i18n";
 import {
-  DownloadProgressEvent,
-  DownloadResult,
-  Language,
-  StructuredError,
+  formatBytes,
+  type DownloadProgressEvent,
+  type DownloadRequest,
+  type DownloadResult,
+  type Language,
+  type StructuredError,
 } from "../types";
-import { IconDownload, IconFolder, IconShieldCheck } from "./Icons";
+import { ActionBar } from "./ActionBar";
+import { CheckboxCard } from "./CheckboxCard";
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  DownloadIcon,
+  FolderIcon,
+  SlidersIcon,
+} from "./Icons";
 
 interface Props {
+  hostArch: string;
+  initialArch: string | null;
+  defaultOutDir: string;
   lang: Language;
-  arch: "x64" | "arm64";
-  onChangeArch: (a: "x64" | "arm64") => void;
-  outDir: string;
-  onBrowseDir: () => void;
-  force: boolean;
-  onToggleForce: (v: boolean) => void;
-  downloading: boolean;
-  onStart: () => void;
-  onCancel: () => void;
-  msixProgress: DownloadProgressEvent | null;
-  licenseProgress: DownloadProgressEvent | null;
+  busy: boolean;
+  progress: DownloadProgressEvent | null;
   result: DownloadResult | null;
   error: StructuredError | null;
-  onUseInInstall: (msixPath: string) => void;
+  onStartDownload: (req: DownloadRequest) => Promise<void>;
+  onCancelDownload: () => Promise<void>;
+  onGoToInstall: () => void;
 }
 
-function fmtMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export const DownloadView: React.FC<Props> = ({
+export function DownloadView({
+  hostArch,
+  initialArch,
+  defaultOutDir,
   lang,
-  arch,
-  onChangeArch,
-  outDir,
-  onBrowseDir,
-  force,
-  onToggleForce,
-  downloading,
-  onStart,
-  onCancel,
-  msixProgress,
-  licenseProgress,
+  busy,
+  progress,
   result,
   error,
-  onUseInInstall,
-}) => {
-  const dict = t(lang);
-  const msixPct =
-    msixProgress?.total_bytes && msixProgress.total_bytes > 0
-      ? Math.min(100, Math.round((msixProgress.downloaded_bytes * 100) / msixProgress.total_bytes))
-      : result
-      ? 100
-      : 0;
-  const licPct =
-    licenseProgress?.total_bytes && licenseProgress.total_bytes > 0
-      ? Math.min(100, Math.round((licenseProgress.downloaded_bytes * 100) / licenseProgress.total_bytes))
-      : result
-      ? 100
-      : 0;
+  onStartDownload,
+  onCancelDownload,
+  onGoToInstall,
+}: Props) {
+  const s = t(lang);
+  const recommendedArch = hostArch === "arm64" ? "arm64" : "x64";
+  const [arch, setArch] = useState<"x64" | "arm64">(
+    initialArch === "arm64" || initialArch === "x64" ? initialArch : recommendedArch,
+  );
+  const [outDir, setOutDir] = useState(defaultOutDir);
+  const [force, setForce] = useState(false);
+
+  const isComplete = !busy && result !== null;
+
+  const pickOutDir = async () => {
+    const dir = await open({ directory: true, multiple: false, defaultPath: outDir });
+    if (typeof dir === "string") setOutDir(dir);
+  };
+
+  const pct = isComplete
+    ? 100
+    : progress && progress.total_bytes && progress.total_bytes > 0
+      ? Math.min(100, (progress.downloaded_bytes / progress.total_bytes) * 100)
+      : null;
+
+  const etaSeconds =
+    !isComplete &&
+    progress &&
+    progress.total_bytes &&
+    progress.total_bytes > progress.downloaded_bytes &&
+    progress.speed_bytes_per_sec > 0
+      ? Math.ceil((progress.total_bytes - progress.downloaded_bytes) / progress.speed_bytes_per_sec)
+      : null;
+
+  const phaseText = isComplete
+    ? s.downloadPhaseDone
+    : !progress
+      ? "—"
+      : progress.phase === "verify"
+        ? s.downloadPhaseVerifying
+        : progress.phase === "license"
+          ? s.downloadPhaseLicense
+          : s.downloadPhaseDownloading;
+
+  const sourceDisplay = `persistent.oaistatic.com/codex-app-prod/ChatGPT-${arch}.msix`;
+  const targetName = `ChatGPT-${arch}.msix`;
 
   return (
-    <div className="flex flex-col justify-between h-full gap-4">
-      <div>
-        <h1 className="text-base font-bold text-zinc-900 dark:text-zinc-100">{dict.dlTitle}</h1>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{dict.dlSubtitle}</p>
-      </div>
-
-      {/* Settings Card */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/30 p-4 space-y-3.5">
-        <div className="flex items-center justify-between gap-4">
-          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-            {dict.dlArch}
-          </span>
-          <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-0.5">
-            {(["x64", "arm64"] as const).map((a) => (
-              <button
-                key={a}
-                type="button"
-                disabled={downloading}
-                onClick={() => onChangeArch(a)}
-                className={`px-4 py-1 rounded-md text-xs font-mono-tech font-medium transition-colors cursor-pointer ${
-                  arch === a
-                    ? "bg-[#10A37F] text-white"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                }`}
-              >
-                {a}
-              </button>
-            ))}
-          </div>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto cw-scroll px-6 py-5 space-y-4">
+        {/* Page Header */}
+        <div>
+          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">
+            {s.downloadTitle}
+          </h2>
+          <p className="text-xs text-[var(--ink-muted)] mt-1">{s.downloadDesc}</p>
         </div>
 
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 shrink-0">
-            {dict.dlOutDir}
-          </span>
-          <div className="flex items-center gap-2 min-w-0 flex-1 justify-end">
-            <span className="font-mono-tech text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 truncate max-w-[380px]">
-              {outDir}
-            </span>
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={onBrowseDir}
-              className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <IconFolder className="w-3.5 h-3.5" />
-              <span>{dict.dlChangeDir}</span>
-            </button>
+        {/* Card 1: Download Configuration */}
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] p-4 space-y-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-primary)]">
+            <SlidersIcon className="w-4 h-4 text-[var(--accent)]" />
+            <span>{s.downloadConfigTitle}</span>
           </div>
-        </div>
 
-        <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300 pt-2 border-t border-zinc-200/70 dark:border-zinc-800 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={force}
-            disabled={downloading}
-            onChange={(e) => onToggleForce(e.target.checked)}
-            className="accent-[#10A37F] rounded"
-          />
-          <span>{dict.dlForce}</span>
-        </label>
-      </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Architecture Segmented Control */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-[var(--ink-muted)]">{s.downloadArch}</div>
+              <div className="grid grid-cols-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-well)] p-1 gap-1">
+                {(["x64", "arm64"] as const).map((item) => {
+                  const active = arch === item;
+                  const isRecommended = item === recommendedArch;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setArch(item)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition truncate ${
+                        active
+                          ? "bg-[var(--surface-panel)] text-[var(--ink-primary)] border border-[var(--accent-border)] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                          : "text-[var(--ink-muted)] border border-transparent hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <span className="font-mono-tabular font-semibold">{item}</span>
+                      {isRecommended && (
+                        <span className="ml-1 text-[11px] font-normal text-[var(--ink-muted)]">
+                          ({s.downloadArchRecommended})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-      {/* Transfer Panel */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-4 space-y-4">
-        {/* Row 1: MSIX */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-mono-tech font-semibold text-zinc-800 dark:text-zinc-200">
-              ChatGPT-{arch}.msix
-            </span>
-            <div className="flex items-center gap-2 font-mono-tech text-[11px] text-zinc-500 dark:text-zinc-400">
-              {msixProgress && (
-                <>
-                  <span>
-                    {fmtMb(msixProgress.downloaded_bytes)}
-                    {msixProgress.total_bytes ? ` / ${fmtMb(msixProgress.total_bytes)}` : ""}
-                  </span>
-                  <span>{`${(msixProgress.speed_bytes_per_sec / (1024 * 1024)).toFixed(1)} MB/s`}</span>
-                </>
-              )}
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                  result
-                    ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                    : downloading
-                    ? "bg-[#10A37F]/10 text-[#10A37F]"
-                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400"
-                }`}
-              >
-                {result
-                  ? result.reused
-                    ? dict.dlReused
-                    : dict.dlVerified
-                  : downloading
-                  ? `${msixPct}%`
-                  : dict.dlWaiting}
-              </span>
+            {/* Output Directory Picker */}
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-[11px] font-medium text-[var(--ink-muted)]">{s.downloadOutDir}</div>
+              <div className="flex items-center gap-2 min-w-0">
+                <div
+                  title={outDir}
+                  className="h-[38px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-well)] flex items-center flex-1 min-w-0 text-[11px] font-mono-tabular text-[var(--ink-secondary)] truncate select-text"
+                >
+                  <span className="truncate">{outDir}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={pickOutDir}
+                  className="shrink-0 h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] hover:bg-[var(--surface-well)] text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50 transition"
+                >
+                  <FolderIcon className="w-3.5 h-3.5 text-[var(--ink-secondary)]" />
+                  <span>{s.downloadChangeDir}</span>
+                </button>
+              </div>
             </div>
           </div>
-          <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-            <div
-              className="h-full bg-[#10A37F] transition-all duration-150"
-              style={{ width: `${msixPct}%` }}
-            />
-          </div>
-        </div>
 
-        {/* Row 2: License XML */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-mono-tech font-semibold text-zinc-800 dark:text-zinc-200">
-              ChatGPT-License.xml
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-mono-tech font-medium ${
-                result
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                  : downloading
-                  ? "bg-[#10A37F]/10 text-[#10A37F]"
-                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400"
-              }`}
+          <div className="space-y-1.5 min-w-0">
+            <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {s.downloadSourceLabel}
+            </div>
+            <div
+              title={`https://${sourceDisplay}`}
+              className="h-[34px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-well)] flex items-center text-[11px] font-mono-tabular text-[var(--ink-secondary)] truncate select-text"
             >
-              {result ? dict.dlVerified : downloading ? `${licPct}%` : dict.dlWaiting}
-            </span>
+              {sourceDisplay}
+            </div>
           </div>
-          <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-            <div
-              className="h-full bg-[#10A37F] transition-all duration-150"
-              style={{ width: `${licPct}%` }}
+
+          <div className="pt-2 border-t border-[var(--border-hairline)]">
+            <CheckboxCard
+              checked={force}
+              disabled={busy}
+              onChange={setForce}
+              title={s.downloadForce}
             />
           </div>
-        </div>
-      </div>
+        </section>
 
-      {error && (
-        <div className="px-3 py-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
-          <span className="font-mono-tech font-semibold">[{error.code}] </span>
-          {error.message}
-        </div>
-      )}
+        {/* Card 2: Live Download Telemetry */}
+        {progress && (
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <DownloadIcon className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span className="text-[13px] font-semibold font-mono-tabular text-[var(--ink-primary)] truncate">
+                  {progress.file}
+                </span>
+                {isComplete && result && (
+                  <span className="px-2 py-0.5 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-well)] text-[11px] font-mono-tabular text-[var(--ink-secondary)] shrink-0">
+                    v{result.version}
+                  </span>
+                )}
+              </div>
+              <span className="text-sm font-semibold font-mono-tabular text-[var(--accent)] shrink-0">
+                {pct !== null ? `${pct.toFixed(1)}%` : "…"}
+              </span>
+            </div>
 
-      {result && !error && (
-        <div className="px-3 py-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <IconShieldCheck className="w-4 h-4 shrink-0" />
-            <span className="font-mono-tech truncate">
-              v{result.version} ({fmtMb(result.size_bytes)}) — {result.msix_path}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onUseInInstall(result.msix_path)}
-            className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium shrink-0 cursor-pointer"
-          >
-            {dict.useInInstall}
-          </button>
-        </div>
-      )}
+            <div className="h-2 rounded-full bg-[var(--surface-well)] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                style={{ width: `${pct ?? 0}%` }}
+              />
+            </div>
 
-      <div className="flex justify-end gap-2">
-        {downloading ? (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-4 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
-          >
-            {dict.dlCancel}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onStart}
-            className="px-5 py-2.5 rounded-lg bg-[#10A37F] hover:bg-[#0d8c6d] text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
-          >
-            <IconDownload className="w-4 h-4" />
-            <span>{dict.dlStart}</span>
-          </button>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="rounded-xl border border-[var(--border-hairline)]/75 bg-[var(--surface-subtle)] px-3 py-2">
+                <div className="text-[11px] text-[var(--ink-muted)]">{s.downloadDownloaded}</div>
+                <div className="text-xs font-mono-tabular font-semibold text-[var(--ink-primary)] mt-0.5">
+                  {isComplete && result
+                    ? `${formatBytes(result.size_bytes)} / ${formatBytes(result.size_bytes)}`
+                    : `${formatBytes(progress.downloaded_bytes)}${
+                        progress.total_bytes ? ` / ${formatBytes(progress.total_bytes)}` : ""
+                      }`}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-hairline)]/75 bg-[var(--surface-subtle)] px-3 py-2">
+                <div className="text-[11px] text-[var(--ink-muted)]">{s.downloadSpeed}</div>
+                <div className="text-xs font-mono-tabular font-semibold text-[var(--ink-primary)] mt-0.5">
+                  {!isComplete && progress.speed_bytes_per_sec > 0
+                    ? `${formatBytes(progress.speed_bytes_per_sec)}/s`
+                    : "—"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-hairline)]/75 bg-[var(--surface-subtle)] px-3 py-2">
+                <div className="text-[11px] text-[var(--ink-muted)]">{s.downloadEta}</div>
+                <div className="text-xs font-mono-tabular font-semibold text-[var(--ink-primary)] mt-0.5">
+                  {etaSeconds !== null ? `${etaSeconds}s` : "—"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-hairline)]/75 bg-[var(--surface-subtle)] px-3 py-2">
+                <div className="text-[11px] text-[var(--ink-muted)]">{s.downloadPhase}</div>
+                <div
+                  className={`text-xs font-medium mt-0.5 truncate ${
+                    isComplete ? "text-[var(--status-success)]" : "text-[var(--accent)]"
+                  }`}
+                >
+                  {phaseText}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Card 3: Verified Result Banner + Go to Install Handoff */}
+        {result && (
+          <section className="rounded-2xl border border-[var(--status-success-border)] bg-[var(--status-success-soft)] p-4 flex items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-[var(--status-success)]/15 text-[var(--status-success)] flex items-center justify-center shrink-0 mt-0.5">
+                <CheckIcon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--status-success)] text-[var(--on-accent)] text-[11px] font-semibold">
+                    {result.reused ? s.downloadReused : s.downloadSuccess}
+                  </span>
+                  <span className="text-xs font-semibold font-mono-tabular text-[var(--ink-primary)]">
+                    ChatGPT v{result.version} ({result.arch}) · {formatBytes(result.size_bytes)}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono-tabular text-[var(--ink-secondary)] break-all select-text">
+                  {result.msix_path}
+                </div>
+                <div className="text-[11px] font-mono-tabular text-[var(--ink-secondary)] break-all select-text">
+                  {result.license_path}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onGoToInstall}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--status-success-border)] bg-[var(--surface-panel)] hover:bg-[var(--surface-subtle)] text-xs font-semibold text-[var(--status-success)] transition whitespace-nowrap"
+            >
+              <span>{s.downloadGoToInstall}</span>
+              <ArrowRightIcon className="w-3.5 h-3.5" />
+            </button>
+          </section>
+        )}
+
+        {/* Card 4: Error */}
+        {error && (
+          <section className="rounded-2xl border border-[var(--status-danger-border)] bg-[var(--status-danger-soft)] p-4 text-xs flex items-start gap-2.5">
+            <AlertIcon className="w-4 h-4 text-[var(--status-danger)] shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-semibold text-[var(--status-danger)]">
+                [{error.code}] {error.message}
+              </div>
+              {error.hresult && (
+                <div className="font-mono-tabular text-[var(--status-danger)]">
+                  HRESULT: {error.hresult}
+                </div>
+              )}
+              {error.hint && <div className="text-[var(--ink-primary)]">{error.hint}</div>}
+            </div>
+          </section>
         )}
       </div>
+
+      {/* Sticky Bottom Action Bar */}
+      <ActionBar
+        summary={
+          <span className="truncate">
+            {s.downloadTargetPrefix}:{" "}
+            <strong className="font-mono-tabular text-[var(--ink-primary)]">
+              {outDir}\{targetName}
+            </strong>
+          </span>
+        }
+        actions={
+          <>
+            {busy && (
+              <button
+                type="button"
+                onClick={onCancelDownload}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--status-danger-border)] bg-[var(--surface-panel)] text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] transition"
+              >
+                {s.downloadCancelBtn}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onStartDownload({ arch, out_dir: outDir, force })}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--on-accent)] disabled:opacity-45 disabled:cursor-not-allowed transition shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+            >
+              <DownloadIcon className="w-4 h-4" />
+              <span>{s.downloadBtn}</span>
+            </button>
+          </>
+        }
+      />
     </div>
   );
-};
+}

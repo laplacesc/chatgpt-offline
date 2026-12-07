@@ -47,10 +47,11 @@ fn main() {
     if !chatgpt_win::ensure_webview2_or_notify(config.language) {
         std::process::exit(1);
     }
+    // Keep the WebView2 profile in the temp runtime dir, off the portable medium,
+    // unless the user pre-configured a location.
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-        let udf = paths.log_dir.join("webview2-udf");
-        let _ = std::fs::create_dir_all(&udf);
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &udf);
+        let _ = std::fs::create_dir_all(&paths.webview2_udf_dir);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &paths.webview2_udf_dir);
     }
 
     let state = AppState {

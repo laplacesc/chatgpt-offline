@@ -12,6 +12,12 @@ pub struct StructuredError {
     pub hresult: Option<String>,
 }
 
+impl std::fmt::Display for StructuredError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{}] {}", self.code, self.message)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum AppError {
     #[error("OS build {actual} is below minimum {required}")]
@@ -51,17 +57,14 @@ pub enum AppError {
     #[error("Downgrade from {installed} to {target} requires confirmation")]
     DowngradeRequiresConfirmation { installed: String, target: String },
 
+    #[error("In-place downgrade is unsupported on this host: {reason}")]
+    DowngradeUnsupported { reason: String },
+
+    #[error("System reboot required before installing: {reason}")]
+    PendingRebootRequired { reason: String },
+
     #[error("Administrator privilege required: {reason}")]
     ElevationRequired { reason: String },
-
-    #[error("Elevation cancelled or failed: {reason}")]
-    ElevationFailed { reason: String },
-
-    #[error("Worker SID mismatch: expected {expected}, actual {actual}")]
-    SidMismatch { expected: String, actual: String },
-
-    #[error("Worker communication failed: {reason}")]
-    WorkerProtocolError { reason: String },
 
     #[error("Download failed during {stage}: {reason}")]
     DownloadFailed { stage: String, reason: String },
@@ -72,12 +75,18 @@ pub enum AppError {
     #[error("Appx deployment error {hresult}: {raw}")]
     AppxDeploymentError { hresult: String, raw: String },
 
+    #[error("Deployment reported success but {package} is not installed afterwards")]
+    DeploymentUnverified { package: String },
+
     #[error("Service {service} still exists or could not be verified absent (code {code}): {detail}")]
     ServiceStillPresent {
         service: String,
         code: u32,
         detail: String,
     },
+
+    #[error("Uninstall blocked: {reason}")]
+    UninstallBlocked { reason: String },
 
     #[error("Package {package} still remains after uninstall")]
     PackageStillPresent { package: String },
@@ -87,10 +96,20 @@ pub enum AppError {
 
     #[error("{0}")]
     Other(String),
+
+    /// An already structured error, e.g. produced inside the elevated worker; passed through unchanged.
+    #[error("{0}")]
+    Structured(StructuredError),
+}
+
+impl From<StructuredError> for AppError {
+    fn from(value: StructuredError) -> Self {
+        Self::Structured(value)
+    }
 }
 
 impl AppError {
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::UnsupportedOsBuild { .. } => "ENV_UNSUPPORTED_OS",
             Self::ArchitectureMismatch { .. } => "PKG_ARCH_MISMATCH",
@@ -103,92 +122,133 @@ impl AppError {
             Self::InvalidDrive { .. } => "DISK_INVALID_DRIVE",
             Self::InsufficientDiskSpace { .. } => "DISK_INSUFFICIENT_SPACE",
             Self::DowngradeRequiresConfirmation { .. } => "DEPLOY_DOWNGRADE_CONFIRM",
+            Self::DowngradeUnsupported { .. } => "DEPLOY_DOWNGRADE_UNSUPPORTED",
+            Self::PendingRebootRequired { .. } => "DEPLOY_REBOOT_REQUIRED",
             Self::ElevationRequired { .. } => "UAC_ELEVATION_REQUIRED",
-            Self::ElevationFailed { .. } => "UAC_ELEVATION_FAILED",
-            Self::SidMismatch { .. } => "UAC_SID_MISMATCH",
-            Self::WorkerProtocolError { .. } => "UAC_WORKER_PROTOCOL",
             Self::DownloadFailed { .. } => "DOWNLOAD_FAILED",
             Self::DownloadCancelled => "DOWNLOAD_CANCELLED",
             Self::AppxDeploymentError { .. } => "APPX_DEPLOYMENT_ERROR",
+            Self::DeploymentUnverified { .. } => "DEPLOY_UNVERIFIED",
             Self::ServiceStillPresent { .. } => "UNINSTALL_SERVICE_REMAINS",
+            Self::UninstallBlocked { .. } => "UNINSTALL_BLOCKED",
             Self::PackageStillPresent { .. } => "UNINSTALL_PACKAGE_REMAINS",
             Self::Io(_) => "IO_ERROR",
             Self::Other(_) => "INTERNAL_ERROR",
+            Self::Structured(s) => &s.code,
+        }
+    }
+
+    /// HRESULT carried by the error: explicit for deployment errors, otherwise extracted from the message.
+    pub fn hresult(&self) -> Option<String> {
+        match self {
+            Self::AppxDeploymentError { hresult, .. } => Some(hresult.clone()),
+            Self::Structured(s) => s.hresult.clone(),
+            _ => extract_hresult(&self.to_string()),
         }
     }
 
     pub fn to_structured(&self, lang: Language) -> StructuredError {
-        let (hint, hresult) = match self {
-            Self::AppxDeploymentError { hresult, .. } => {
-                (explain_appx_hresult(hresult, lang), Some(hresult.clone()))
-            }
-            Self::PublisherMismatch { .. } | Self::SignatureInvalid { .. } => (
-                Some(match lang {
-                    Language::ZhCn => {
-                        "安全策略已阻止非官方 OpenAI 签名包。请从官方渠道重新下载，强制模式也不会跳过签名验证。"
-                            .to_string()
-                    }
-                    Language::EnUs => {
-                        "Security policy blocked an unofficial or unsigned package. Re-download from official CDN; force mode never bypasses publisher verification."
-                            .to_string()
-                    }
-                }),
-                None,
-            ),
-            Self::ElevationRequired { .. } => (
-                Some(match lang {
-                    Language::ZhCn => {
-                        "该包包含 windows.service 后台沙箱服务，必须通过管理员 UAC 提权执行。".to_string()
-                    }
-                    Language::EnUs => {
-                        "This package registers a windows.service background service and requires Administrator UAC elevation."
-                            .to_string()
-                    }
-                }),
-                Some("0x80073D28".to_string()),
-            ),
-            Self::InsufficientDiskSpace { .. } => (
-                Some(match lang {
-                    Language::ZhCn => {
-                        "请至少预留 3 GiB 未压缩可用空间，或在目标中选择其他拥有充足空间的 NTFS 本地磁盘。"
-                            .to_string()
-                    }
-                    Language::EnUs => {
-                        "Ensure at least 3 GiB of free space is available or choose another fixed NTFS volume."
-                            .to_string()
-                    }
-                }),
-                None,
-            ),
-            _ => (None, None),
-        };
-
+        if let Self::Structured(s) = self {
+            return s.clone();
+        }
+        let hresult = self.hresult();
+        let hint = hresult
+            .as_deref()
+            .and_then(|hr| explain_appx_hresult(hr, lang))
+            .or_else(|| self.default_hint(lang));
         StructuredError {
             code: self.code().to_string(),
             message: self.to_string(),
-            hint,
+            hint: hint.map(str::to_string),
             hresult,
         }
     }
-}
 
-pub fn extract_hresult(raw: &str) -> Option<String> {
-    let upper = raw.to_ascii_uppercase();
-    if let Some(pos) = upper.find("0X") {
-        let rest = &upper[pos..];
-        let hex: String = rest
-            .chars()
-            .take(10)
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect();
-        if hex.len() == 10 && hex.starts_with("0X") && hex[2..].chars().all(|c| c.is_ascii_hexdigit()) {
-            return Some(format!("0x{}", &hex[2..]));
-        }
+    fn default_hint(&self, lang: Language) -> Option<&'static str> {
+        let zh = lang == Language::ZhCn;
+        let hint = match self {
+            Self::PublisherMismatch { .. } | Self::SignatureInvalid { .. } => {
+                if zh {
+                    "安全策略已阻止非官方 OpenAI 签名包。请从官方渠道重新下载，强制模式也不会跳过签名验证。"
+                } else {
+                    "Security policy blocked an unofficial or unsigned package. Re-download from official CDN; force mode never bypasses publisher verification."
+                }
+            }
+            Self::ElevationRequired { .. } => {
+                if zh {
+                    "请以管理员身份运行，或在 UAC 提示中选择“是”后重试。"
+                } else {
+                    "Run as Administrator or accept the UAC prompt, then retry."
+                }
+            }
+            Self::InsufficientDiskSpace { .. } => {
+                if zh {
+                    "请至少预留 3 GiB 未压缩可用空间，或在目标中选择其他拥有充足空间的 NTFS 本地磁盘。"
+                } else {
+                    "Ensure at least 3 GiB of free space is available or choose another fixed NTFS volume."
+                }
+            }
+            Self::PendingRebootRequired { .. } => {
+                if zh {
+                    "检测到 Windows 待重启状态或 CodexSandboxService 处于待删除状态 (1072)，请重启电脑后重新安装。"
+                } else {
+                    "A pending Windows reboot or CodexSandboxService marked for deletion (1072) was detected. Restart Windows and run the install again."
+                }
+            }
+            Self::DowngradeRequiresConfirmation { .. } => {
+                if zh {
+                    "目标版本低于已安装版本，请确认就地降级（--allow-downgrade）后重试。"
+                } else {
+                    "The package is older than the installed version; confirm in-place downgrade (--allow-downgrade) and retry."
+                }
+            }
+            Self::DowngradeUnsupported { .. } => {
+                if zh {
+                    "当前系统不支持就地降级，请先卸载已安装版本后再安装旧版本。"
+                } else {
+                    "This host cannot downgrade in place; uninstall the installed version first, then install the older one."
+                }
+            }
+            Self::DeploymentUnverified { .. } => {
+                if zh {
+                    "部署未报错但系统中找不到 ChatGPT 包，请重启电脑后重试，并查看 log 目录下的安装日志。"
+                } else {
+                    "Deployment reported success but the ChatGPT package is missing; reboot and retry, then check the install log in the log directory."
+                }
+            }
+            Self::UninstallBlocked { .. } => {
+                if zh {
+                    "ChatGPT 进程仍在运行：请先关闭这些进程，或勾选强制（CLI 使用 --force）以自动结束它们。"
+                } else {
+                    "ChatGPT processes are still running: close them first, or enable force (--force in the CLI) to end them automatically."
+                }
+            }
+            Self::ServiceStillPresent { .. } => {
+                if zh {
+                    "请关闭占用服务句柄的程序（如服务管理器），或重启电脑以完成 CodexSandboxService 清除。"
+                } else {
+                    "Close programs holding service handles (such as Services MMC) or reboot Windows to finish removing CodexSandboxService."
+                }
+            }
+            _ => return None,
+        };
+        Some(hint)
     }
-    None
 }
 
-pub fn explain_appx_hresult(code: &str, lang: Language) -> Option<String> {
+/// Finds the first `0x` followed by 8 hex digits anywhere in `text`.
+/// Works on bytes so localized (multi-byte) error text can never cause a slicing panic.
+pub fn extract_hresult(text: &str) -> Option<String> {
+    text.as_bytes().windows(10).find_map(|w| {
+        let digits = &w[2..];
+        (w[0] == b'0' && (w[1] | 0x20) == b'x' && digits.iter().all(u8::is_ascii_hexdigit)).then(|| {
+            let hex: String = digits.iter().map(|b| b.to_ascii_uppercase() as char).collect();
+            format!("0x{hex}")
+        })
+    })
+}
+
+pub fn explain_appx_hresult(code: &str, lang: Language) -> Option<&'static str> {
     let norm = code.trim().to_ascii_uppercase();
     let norm = norm.strip_prefix("0X").unwrap_or(&norm);
     let msg = match (norm, lang) {
@@ -210,5 +270,5 @@ pub fn explain_appx_hresult(code: &str, lang: Language) -> Option<String> {
         ("800B0109", Language::EnUs) => "Untrusted root certificate chain; verify Windows root certificates.",
         _ => return None,
     };
-    Some(msg.to_string())
+    Some(msg)
 }

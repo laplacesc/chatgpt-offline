@@ -4,12 +4,13 @@ use crate::protocol::{reconcile_worker_outcome, WorkerCommand, WorkerMessage};
 use chatgpt_core::error::AppError;
 #[cfg(windows)]
 use chatgpt_core::platform::DeploymentStepEvent;
+use chatgpt_core::constants::PIPE_PREFIX;
 #[cfg(windows)]
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 pub fn make_pipe_name() -> String {
-    format!(r"\\.\pipe\chatgpt-offline-{}", Uuid::new_v4())
+    format!("{PIPE_PREFIX}{}", Uuid::new_v4())
 }
 
 pub fn build_worker_args(pipe_name: &str, expected_sid: &str) -> String {
@@ -189,28 +190,20 @@ pub mod win {
                 exit_code,
                 result,
                 error,
-            }) => {
-                let json_val = result.map(|r| serde_json::to_value(r).unwrap());
-                reconcile_worker_outcome(proc_exit, Some(exit_code), json_val, error)
-                    .map_err(AppError::Other)?
-            }
+            }) => reconcile_worker_outcome(proc_exit, Some(exit_code), result.map(to_json), error)?,
             Some(WorkerMessage::UninstallDone {
                 exit_code,
                 result,
                 error,
-            }) => {
-                let json_val = result.map(|r| serde_json::to_value(r).unwrap());
-                reconcile_worker_outcome(proc_exit, Some(exit_code), json_val, error)
-                    .map_err(AppError::Other)?
-            }
-            _ => {
-                reconcile_worker_outcome::<serde_json::Value>(proc_exit, None, None, None)
-                    .map_err(AppError::Other)?;
-                unreachable!()
-            }
+            }) => reconcile_worker_outcome(proc_exit, Some(exit_code), result.map(to_json), error)?,
+            _ => reconcile_worker_outcome(proc_exit, None, None::<serde_json::Value>, None)?,
         };
 
         serde_json::from_value(raw_val).map_err(|e| AppError::Other(e.to_string()))
+    }
+
+    fn to_json<R: serde::Serialize>(value: R) -> serde_json::Value {
+        serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
     }
 
     pub fn serve_elevated_worker(
@@ -228,7 +221,10 @@ pub mod win {
         let Ok(mut pipe) = OpenOptions::new().read(true).write(true).open(pipe_name) else {
             return 2;
         };
-        let mut reader = BufReader::new(pipe.try_clone().unwrap());
+        let Ok(read_half) = pipe.try_clone() else {
+            return 2;
+        };
+        let mut reader = BufReader::new(read_half);
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             return 3;

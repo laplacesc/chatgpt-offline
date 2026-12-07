@@ -17,6 +17,7 @@ pub fn attach_parent_console_if_needed() {}
 
 #[cfg(windows)]
 pub fn ensure_webview2_or_notify(lang: chatgpt_core::i18n::Language) -> bool {
+    use chatgpt_core::i18n::{msg, MsgKey};
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
@@ -70,20 +71,8 @@ pub fn ensure_webview2_or_notify(lang: chatgpt_core::i18n::Language) -> bool {
         return true;
     }
 
-    let (title, body) = match lang {
-        chatgpt_core::i18n::Language::ZhCn => (
-            "ChatGPT Offline — 缺少 WebView2 Runtime",
-            "当前 Windows 系统未安装 Microsoft Edge WebView2 Runtime，无法启动图形界面。\n\n\
-            1. 请在联网设备下载离线安装包：\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n\
-            2. 或者直接通过命令行模式运行本便携程序（无需 WebView2）：\nChatGPT-Offline.exe install --help",
-        ),
-        chatgpt_core::i18n::Language::EnUs => (
-            "ChatGPT Offline — WebView2 Runtime Required",
-            "Microsoft Edge WebView2 Runtime was not detected on this Windows host.\n\n\
-            1. Download the offline WebView2 Evergreen Standalone Installer:\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n\
-            2. Or run this portable executable in headless CLI mode without WebView2:\nChatGPT-Offline.exe install --help",
-        ),
-    };
+    let title = msg(lang, MsgKey::Webview2MissingTitle);
+    let body = msg(lang, MsgKey::Webview2MissingBody);
     let title_w = to_wide(title);
     let body_w = to_wide(body);
     unsafe {
