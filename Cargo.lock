@@ -514,7 +514,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chatgpt-core"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "chatgpt-offline"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "chatgpt-core",
  "chatgpt-win",
@@ -545,17 +545,15 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "tokio-util",
- "uuid",
 ]
 
 [[package]]
 name = "chatgpt-win"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "chatgpt-core",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "uuid",
  "windows 0.58.0",
 ]
