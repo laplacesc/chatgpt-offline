@@ -1,225 +1,276 @@
-import React from "react";
+import { useState } from "react";
 import { t } from "../i18n";
-import {
+import type {
   DeploymentStepEvent,
   Language,
   StructuredError,
   UninstallInventory,
+  UninstallRequest,
   UninstallResult,
 } from "../types";
-import { IconClean, IconRefresh, IconShieldAlert } from "./Icons";
+import { ActionBar } from "./ActionBar";
+import { CheckboxCard } from "./CheckboxCard";
+import { AlertIcon, RefreshIcon, ShieldCheckIcon, TrashIcon } from "./Icons";
+import { TaskProgressDrawer } from "./TaskProgressDrawer";
 
 interface Props {
-  lang: Language;
   inventory: UninstallInventory | null;
-  force: boolean;
-  onToggleForce: (v: boolean) => void;
-  removeUserData: boolean;
-  onToggleRemoveUserData: (v: boolean) => void;
-  removeCliConfig: boolean;
-  onToggleRemoveCliConfig: (v: boolean) => void;
+  inventoryLoading: boolean;
+  inventoryError: StructuredError | null;
+  lang: Language;
   busy: boolean;
   steps: DeploymentStepEvent[];
   result: UninstallResult | null;
   error: StructuredError | null;
-  onRefresh: () => void;
-  onUninstall: () => void;
-  platformSupported: boolean;
+  onRefresh: () => Promise<void>;
+  onUninstall: (req: UninstallRequest) => Promise<void>;
 }
 
-export const UninstallView: React.FC<Props> = ({
-  lang,
+export function UninstallView({
   inventory,
-  force,
-  onToggleForce,
-  removeUserData,
-  onToggleRemoveUserData,
-  removeCliConfig,
-  onToggleRemoveCliConfig,
+  inventoryLoading,
+  inventoryError,
+  lang,
   busy,
   steps,
   result,
   error,
   onRefresh,
   onUninstall,
-  platformSupported,
-}) => {
-  const dict = t(lang);
-  const pkgCount = inventory?.installed_packages.length ?? 0;
-  const provPresent = inventory?.provisioned_present ?? false;
-  const svcPresent = inventory?.service_status.exists ?? false;
-  const pids = inventory?.running_owned_pids ?? [];
+}: Props) {
+  const s = t(lang);
+  const [force, setForce] = useState(true);
+  const [removeUserData, setRemoveUserData] = useState(false);
+  const [removeCliConfig, setRemoveCliConfig] = useState(false);
+
+  const hasOptionalCleanup = removeUserData || removeCliConfig;
+
+  const serviceActive =
+    inventory !== null &&
+    (inventory.service_status.exists || inventory.service_status.orphan_registry_present);
+  const serviceRunning =
+    serviceActive && inventory.service_status.state.toLowerCase() === "running";
+
+  const msixCount = inventory?.installed_packages.length ?? 0;
+  const msixVer = inventory?.installed_packages[0]?.version ?? "—";
+  const processCount = inventory?.running_owned_pids.length ?? 0;
+
+  const userDataTag = inventory?.user_data_dir ?? "%LOCALAPPDATA%\\OpenAI";
+  const cliConfigTag = inventory?.cli_config_dir ?? "%USERPROFILE%\\.codex";
+
+  const inventoryCards = [
+    {
+      label: s.invMsix,
+      value: `${msixCount}${s.invMsixUnit ? ` ${s.invMsixUnit}` : ""}`,
+      sub: msixCount > 0 ? `v${msixVer}` : "—",
+      dotClass: msixCount > 0 ? "bg-[var(--accent)]" : "bg-[var(--ink-muted)]/40",
+      valueClass: "text-[var(--ink-primary)]",
+    },
+    {
+      label: s.invProvisioned,
+      value: inventory?.provisioned_present ? s.invPresent : s.invAbsent,
+      sub: s.invProvisionSub,
+      dotClass: inventory?.provisioned_present ? "bg-[var(--accent)]" : "bg-[var(--ink-muted)]/40",
+      valueClass: "text-[var(--ink-primary)]",
+    },
+    {
+      label: s.invService,
+      value: serviceActive ? inventory!.service_status.state : s.invAbsent,
+      sub: s.invServiceSub,
+      dotClass: serviceRunning
+        ? "bg-[var(--status-success)]"
+        : serviceActive
+          ? "bg-[var(--status-warn)]"
+          : "bg-[var(--ink-muted)]/40",
+      valueClass: serviceRunning ? "text-[var(--status-success)]" : "text-[var(--ink-primary)]",
+    },
+    {
+      label: s.invProcesses,
+      value: `${processCount}${s.invProcessUnit ? ` ${s.invProcessUnit}` : ""}`,
+      sub: processCount > 0 ? `PID ${inventory!.running_owned_pids.join(", ")}` : s.invProcessSub,
+      dotClass: processCount > 0 ? "bg-[var(--accent)]" : "bg-[var(--ink-muted)]/40",
+      valueClass: "text-[var(--ink-primary)]",
+    },
+  ];
 
   return (
-    <div className="flex flex-col justify-between h-full gap-3.5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-base font-bold text-zinc-900 dark:text-zinc-100">{dict.unTitle}</h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{dict.unSubtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 flex items-center gap-1.5 shrink-0 cursor-pointer"
-        >
-          <IconRefresh className="w-3.5 h-3.5" />
-          <span>{dict.refresh}</span>
-        </button>
-      </div>
-
-      {/* 3-tile inventory */}
-      <div className="grid grid-cols-3 gap-2.5">
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/30 p-3">
-          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">{dict.unAppPkg}</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                pkgCount > 0 ? "bg-amber-500" : "bg-emerald-500"
-              }`}
-            />
-            <span className="text-xs font-semibold font-mono-tech text-zinc-800 dark:text-zinc-200">
-              {pkgCount > 0 ? `v${inventory?.installed_packages[0].version}` : dict.unAbsent}
-            </span>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto cw-scroll px-6 py-5 space-y-4">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">
+              {s.uninstallTitle}
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)] mt-1">{s.uninstallDesc}</p>
           </div>
+          <button
+            type="button"
+            disabled={busy || inventoryLoading}
+            onClick={onRefresh}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel)] hover:bg-[var(--surface-well)] text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50 transition"
+          >
+            <RefreshIcon
+              className={`w-3.5 h-3.5 text-[var(--ink-secondary)] ${inventoryLoading ? "animate-spin" : ""}`}
+            />
+            <span>{inventoryLoading ? s.uninstallRefreshing : s.uninstallRefresh}</span>
+          </button>
         </div>
 
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/30 p-3">
-          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">{dict.unProvisioned}</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                provPresent ? "bg-amber-500" : "bg-emerald-500"
-              }`}
-            />
-            <span className="text-xs font-semibold font-mono-tech text-zinc-800 dark:text-zinc-200">
-              {provPresent ? dict.unPresent : dict.unAbsent}
+        {/* Section A: Inventory */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+            <span className="font-semibold text-[var(--ink-secondary)]">
+              {s.uninstallInventoryTitle}
             </span>
+            <span>{s.uninstallInventoryLive}</span>
           </div>
-        </div>
 
-        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/30 p-3">
-          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">{dict.unService}</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                svcPresent ? "bg-amber-500" : "bg-emerald-500"
-              }`}
-            />
-            <span className="text-xs font-semibold font-mono-tech text-zinc-800 dark:text-zinc-200">
-              {svcPresent
-                ? `${inventory?.service_status.state} (${inventory?.service_status.query_code})`
-                : dict.unAbsent}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Running PIDs notice */}
-      {pids.length > 0 && (
-        <div className="px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between">
-          <span className="font-mono-tech">
-            {dict.unRunningPids}: {pids.join(", ")}
-          </span>
-          <label className="flex items-center gap-1.5 font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              checked={force}
-              onChange={(e) => onToggleForce(e.target.checked)}
-              className="accent-amber-600 rounded"
-            />
-            <span>{dict.unForce}</span>
-          </label>
-        </div>
-      )}
-
-      {/* Opt-in Data Removal */}
-      <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15 p-3.5 space-y-2.5">
-        <div className="text-xs font-semibold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-          <IconShieldAlert className="w-4 h-4" />
-          <span>{dict.unOptInTitle}</span>
-        </div>
-
-        <label className="flex items-center justify-between gap-3 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-          <span className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={removeUserData}
-              onChange={(e) => onToggleRemoveUserData(e.target.checked)}
-              className="accent-red-600 rounded"
-            />
-            <span>{dict.unRemoveData}</span>
-          </span>
-          <span className="font-mono-tech text-[11px] text-zinc-500 truncate">
-            {inventory?.user_data_dir ?? "%LOCALAPPDATA%\\OpenAI"}
-          </span>
-        </label>
-
-        <label className="flex items-center justify-between gap-3 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-          <span className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={removeCliConfig}
-              onChange={(e) => onToggleRemoveCliConfig(e.target.checked)}
-              className="accent-red-600 rounded"
-            />
-            <span>{dict.unRemoveCli}</span>
-          </span>
-          <span className="font-mono-tech text-[11px] text-zinc-500 truncate">
-            {inventory?.cli_config_dir ?? "%USERPROFILE%\\.codex"}
-          </span>
-        </label>
-      </div>
-
-      {/* Firewall preserved informational notice (R7) */}
-      <div className="px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/40 text-xs text-zinc-600 dark:text-zinc-400">
-        {dict.unFirewallNote}
-      </div>
-
-      {/* Stepper output / result */}
-      {steps.length > 0 && (
-        <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-200 font-mono-tech text-[11px] p-2.5 max-h-24 overflow-y-auto space-y-0.5">
-          {steps.map((s, idx) => (
-            <div key={idx}>
-              [{s.step}/{s.total_steps} {s.phase}] {s.message}
+          {inventoryError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-xs text-[var(--status-danger)] flex items-start gap-2"
+            >
+              <AlertIcon className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-medium">{s.uninstallInventoryFailed}</div>
+                <div className="font-mono-tabular text-[11px] break-all opacity-90">
+                  {inventoryError.message}
+                </div>
+                {inventoryError.hint && (
+                  <div className="text-[11px] opacity-85">{inventoryError.hint}</div>
+                )}
+              </div>
             </div>
-          ))}
-        </div>
-      )}
+          )}
 
-      {error && (
-        <div className="px-3 py-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
-          <span className="font-mono-tech font-semibold">[{error.code}] </span>
-          {error.message}
-        </div>
-      )}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {inventoryCards.map((card) => (
+              <div
+                key={card.label}
+                className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] p-3 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] text-[var(--ink-muted)] truncate">{card.label}</span>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${card.dotClass}`} />
+                </div>
+                <div className={`text-[14px] font-semibold font-mono-tabular truncate ${card.valueClass}`}>
+                  {inventory ? card.value : "—"}
+                </div>
+                <div className="text-[11px] font-mono-tabular text-[var(--ink-muted)] truncate">
+                  {inventory ? card.sub : inventoryLoading ? "…" : "—"}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
-      {result && !error && (
-        <div className="px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-300">
-          {dict.unDone} — {result.firewall_notice}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between">
-        <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
-          <input
-            type="checkbox"
+        {/* Section B: Process Handling & Separated Opt-in Sensitive Cleanup */}
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel)] overflow-hidden">
+          <CheckboxCard
+            variant="row"
             checked={force}
-            onChange={(e) => onToggleForce(e.target.checked)}
-            className="accent-[#10A37F] rounded"
+            disabled={busy}
+            onChange={setForce}
+            title={s.optForceKillTitle}
+            description={s.optForceKillSub}
           />
-          <span>{dict.unForce}</span>
-        </label>
 
-        <button
-          type="button"
-          disabled={busy || !platformSupported}
-          onClick={onUninstall}
-          className="px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
-        >
-          <IconClean className="w-4 h-4" />
-          <span>{busy ? dict.btnWorking : dict.unStart}</span>
-        </button>
+          <div className="border-y border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+            {s.optOptionalDivider}
+          </div>
+
+          <div className="divide-y divide-[var(--border-hairline)]">
+            <CheckboxCard
+              variant="row"
+              checked={removeUserData}
+              disabled={busy}
+              onChange={setRemoveUserData}
+              title={s.optUserDataTitle}
+              description={inventory && !inventory.user_data_exists ? s.optPathAbsent : undefined}
+              trailingTag={userDataTag}
+            />
+
+            <CheckboxCard
+              variant="row"
+              checked={removeCliConfig}
+              disabled={busy}
+              onChange={setRemoveCliConfig}
+              title={s.optCliConfigTitle}
+              description={inventory && !inventory.cli_config_exists ? s.optPathAbsent : undefined}
+              tone={removeCliConfig ? "warn" : "default"}
+              badge={
+                <span className="px-1.5 py-0.5 rounded bg-[var(--status-danger-soft)] text-[var(--status-danger)] text-[10px] font-semibold">
+                  {s.optHighRiskBadge}
+                </span>
+              }
+              trailingTag={cliConfigTag}
+            />
+          </div>
+        </section>
+
+        {/* Section C: Safety Boundary Notice */}
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-well)]/75 px-3.5 py-2.5 text-xs text-[var(--ink-secondary)] flex items-center gap-2.5">
+          <ShieldCheckIcon className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+          <span className="leading-snug">{s.uninstallSafetyBanner}</span>
+        </div>
       </div>
+
+      {/* Docked Collapsible Progress Drawer */}
+      <TaskProgressDrawer
+        lang={lang}
+        busy={busy}
+        steps={steps}
+        error={error}
+        successContent={
+          result ? (
+            <>
+              <div className="font-semibold text-[var(--status-success)]">{s.uninstallSuccess}</div>
+              <div className="font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
+                MSIX: {result.removed_packages.length} · Provisioned:{" "}
+                {String(result.removed_provisioned)} · Service absent:{" "}
+                {String(result.service_absent_verified)} · PIDs: {result.terminated_pids.length}
+                {result.removed_user_data ? " · user data removed" : ""}
+                {result.removed_cli_config ? " · ~/.codex removed" : ""}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">{result.firewall_notice}</div>
+            </>
+          ) : null
+        }
+      />
+
+      {/* Sticky Bottom Danger Action Bar */}
+      <ActionBar
+        summary={
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <AlertIcon className="w-3.5 h-3.5 text-[var(--status-warn)] shrink-0" />
+            <span className="truncate">
+              {s.uninstallSummaryBase} ·{" "}
+              <strong className="text-[var(--ink-primary)] font-medium">
+                {hasOptionalCleanup ? s.uninstallSummaryCleanExtra : s.uninstallSummaryKeepAll}
+              </strong>
+            </span>
+          </span>
+        }
+        actions={
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              onUninstall({
+                force,
+                remove_user_data: removeUserData,
+                remove_cli_config: removeCliConfig,
+                clean_firewall: false,
+              })
+            }
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--status-danger)] hover:bg-[var(--status-danger-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed transition shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+          >
+            <TrashIcon className="w-4 h-4" />
+            <span>{busy ? s.uninstallingBtn : s.uninstallBtn}</span>
+          </button>
+        }
+      />
     </div>
   );
-};
+}

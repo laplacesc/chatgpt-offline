@@ -1,41 +1,199 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --color-primary: #10A37F;
-}
-
 @layer base {
+  :root {
+    color-scheme: light;
+
+    /* Neutral surfaces with ChatGPT green accent — Light */
+    --surface-canvas: #f7f7f8;
+    --surface-panel: #ffffff;
+    --surface-well: #ececf1;
+    --surface-subtle: #fbfbfc;
+
+    --border-hairline: #e3e3e8;
+    --border-strong: #cfcfd6;
+
+    --ink-primary: #0d0d0d;
+    --ink-secondary: #3e3e46;
+    --ink-muted: #6e6e78;
+
+    --accent: #10a37f;
+    --accent-hover: #0d8a6a;
+    --accent-soft: rgba(16, 163, 127, 0.11);
+    --accent-border: rgba(16, 163, 127, 0.36);
+    --on-accent: #ffffff;
+
+    --status-success: #0f7b5f;
+    --status-success-soft: rgba(15, 123, 95, 0.11);
+    --status-success-border: rgba(15, 123, 95, 0.28);
+
+    --status-warn: #b45309;
+    --status-warn-soft: rgba(180, 83, 9, 0.1);
+    --status-warn-border: rgba(180, 83, 9, 0.3);
+
+    --status-danger: #c23b3b;
+    --status-danger-hover: #a82f2f;
+    --status-danger-soft: rgba(194, 59, 59, 0.1);
+    --status-danger-border: rgba(194, 59, 59, 0.3);
+
+    --scrollbar-thumb: rgba(110, 110, 120, 0.35);
+    --scrollbar-thumb-hover: rgba(110, 110, 120, 0.55);
+
+    --font-sans: "Segoe UI Variable", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+
+    --icon-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='3.2 8.2 6.5 11.4 12.8 4.6'/></svg>");
+
+    accent-color: var(--accent);
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    /* Neutral surfaces with ChatGPT green accent — Dark */
+    --surface-canvas: #171717;
+    --surface-panel: #212121;
+    --surface-well: #2b2b2b;
+    --surface-subtle: #1c1c1c;
+
+    --border-hairline: #333333;
+    --border-strong: #464646;
+
+    --ink-primary: #ececec;
+    --ink-secondary: #c4c4c8;
+    --ink-muted: #9a9aa2;
+
+    --accent: #34c39f;
+    --accent-hover: #4fd1b0;
+    --accent-soft: rgba(52, 195, 159, 0.14);
+    --accent-border: rgba(52, 195, 159, 0.42);
+    --on-accent: #0b1f19;
+
+    --status-success: #4ade80;
+    --status-success-soft: rgba(74, 222, 128, 0.12);
+    --status-success-border: rgba(74, 222, 128, 0.3);
+
+    --status-warn: #fbbf24;
+    --status-warn-soft: rgba(251, 191, 36, 0.13);
+    --status-warn-border: rgba(251, 191, 36, 0.32);
+
+    --status-danger: #f87171;
+    --status-danger-hover: #ef4444;
+    --status-danger-soft: rgba(248, 113, 113, 0.14);
+    --status-danger-border: rgba(248, 113, 113, 0.34);
+
+    --scrollbar-thumb: rgba(154, 154, 162, 0.32);
+    --scrollbar-thumb-hover: rgba(154, 154, 162, 0.54);
+
+    accent-color: var(--accent);
+  }
+
   html,
   body,
   #root {
     height: 100%;
-    width: 100%;
-    margin: 0;
-    padding: 0;
     overflow: hidden;
-    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
   }
 }
 
-.font-mono-tech {
-  font-family: "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* Custom accessible checkbox */
+.cw-checkbox {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface-panel);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+.cw-checkbox::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: var(--on-accent);
+  mask: var(--icon-check) no-repeat center / contain;
+  -webkit-mask: var(--icon-check) no-repeat center / contain;
+  transform: scale(0);
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.35);
-  border-radius: 9999px;
+@media (prefers-reduced-motion: no-preference) {
+  .cw-checkbox::before {
+    transition: transform 120ms ease;
+  }
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.55);
+@media (forced-colors: active) {
+  .cw-checkbox::before {
+    background-color: CanvasText;
+  }
+}
+
+.cw-checkbox:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.cw-checkbox:checked::before {
+  transform: scale(1);
+}
+
+.cw-checkbox.cw-checkbox-warn:checked {
+  background-color: var(--status-warn);
+  border-color: var(--status-warn);
+}
+
+.cw-checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cw-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+/* Standard scrollbars with WebKit fallback */
+.cw-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+@supports not (scrollbar-color: auto) {
+  .cw-scroll {
+    scrollbar-width: auto;
+  }
+  .cw-scroll::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  .cw-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .cw-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .cw-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
 }

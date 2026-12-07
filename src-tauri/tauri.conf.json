@@ -15,10 +15,10 @@
       {
         "label": "main",
         "title": "ChatGPT Offline",
-        "width": 940,
-        "height": 640,
-        "minWidth": 820,
-        "minHeight": 560,
+        "width": 1080,
+        "height": 760,
+        "minWidth": 920,
+        "minHeight": 660,
         "resizable": true,
         "center": true,
         "dragDropEnabled": true
