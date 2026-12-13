@@ -1,21 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#10A37F"/>
-      <stop offset="1" stop-color="#0D8A6A"/>
-    </linearGradient>
-    <linearGradient id="highlight" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
-      <stop offset="0.3" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.08"/>
-    </linearGradient>
-  </defs>
-  <rect width="100" height="100" rx="22" fill="url(#tile)"/>
-  <rect x="0.5" y="0.5" width="99" height="99" rx="21.5" fill="none" stroke="url(#highlight)" stroke-width="1"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" transform="translate(50 50)">
-    <polygon points="0,-27 23.4,-13.5 23.4,13.5 0,27 -23.4,13.5 -23.4,-13.5"/>
-    <line x1="0" y1="0" x2="-23.4" y2="-13.5"/>
-    <line x1="0" y1="0" x2="23.4" y2="-13.5"/>
-    <line x1="0" y1="0" x2="0" y2="27"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="62 62 900 900">
+<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F2F2F3"/></linearGradient><clipPath id="cl"><path d="M0 0 L350.0 -606.2 A700 700 0 0 1 700.0 0.0 Z"/></clipPath></defs>
+<rect x="72" y="72" width="880" height="880" rx="204" ry="204" fill="url(#tile)"/><rect x="72.75" y="72.75" width="878.5" height="878.5" rx="203.25" fill="none" stroke="#000" stroke-opacity=".08" stroke-width="1.5"/>
+<g transform="translate(512 512) scale(1.18)"><g transform="rotate(0)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(60)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(120)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(180)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(240)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(300)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g clip-path="url(#cl)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g></g>
 </svg>

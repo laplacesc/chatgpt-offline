@@ -18,14 +18,14 @@ The portable ChatGPT Offline executable SHALL embed one icon resource containing
 - **THEN** the window title bar and taskbar button show the same ChatGPT Offline icon as the executable file in Explorer
 
 ### Requirement: Shared icon family grammar
-The icon SHALL use the family grammar shared with `claude-desktop-offline`: a full-bleed rounded-square tile with 22% corner radius, a vertical brand gradient, a subtle top inner highlight, and a single bold light glyph centered on the tile. ChatGPT Offline SHALL use a `#10A37F` to `#0D8A6A` tile and a `#FFFFFF` glyph.
+The icon SHALL use the family grammar shared with `claude-desktop-offline`: a full-bleed rounded-square tile with 22% corner radius, a subtle vertical tile gradient, a hairline edge, and a single bold glyph centered on the tile. ChatGPT Offline SHALL follow the official ChatGPT app icon look: a `#FFFFFF` to `#F2F2F3` tile with a hairline dark edge and a `#0D0D0D` glyph.
 
 #### Scenario: Side-by-side family check
 - **WHEN** the ChatGPT Offline and Claude Offline icons are rendered next to each other at the same size on light and dark backgrounds
 - **THEN** both show identical tile shape, corner radius, highlight treatment, glyph stroke weight class and badge placement, differing only in tile color and glyph
 
 ### Requirement: Offline package badge on large sizes only
-Icon images at 128 pixels and above SHALL carry the shared offline-package badge: a light rounded-square chip with a down-arrow-into-tray mark, docked inside the lower-right corner of the tile. Images at 64 pixels and below SHALL NOT carry the badge.
+Icon images at 128 pixels and above SHALL carry the shared offline-package badge: a solid circular chip with a down-arrow-onto-baseline mark, separated from the tile by a ring in the tile color and docked inside the lower-right corner of the tile. Images at 64 pixels and below SHALL NOT carry the badge.
 
 #### Scenario: Badge presence by size
 - **WHEN** the 256 and 128 pixel images are compared with the 64, 48, 32, 24 and 16 pixel images
@@ -38,12 +38,12 @@ Icon images at 64 pixels and below SHALL use a simplified glyph variant that is 
 - **WHEN** the 16 and 24 pixel images are viewed at actual pixel size on a Windows 11 dark taskbar background
 - **THEN** the hexagon outline and its inner Y strokes remain recognizable as a cube and are not reduced to a single blurred blob
 
-### Requirement: Original non-vendor glyph
-The ChatGPT Offline glyph SHALL be an original isometric package cube: a pointy-top hexagon outline with three inner strokes meeting at the center to show the top face. It SHALL NOT reproduce the OpenAI or ChatGPT logo geometry.
+### Requirement: Official-style interlaced glyph
+The ChatGPT Offline glyph SHALL follow the visual language of the official ChatGPT app icon: six identical rounded links rotated 60° apart and woven over and under each other into one closed knot with no loose ends. It SHALL be drawn from repository geometry rather than traced from the OpenAI logo artwork.
 
-#### Scenario: Glyph originality review
-- **WHEN** the glyph is overlaid on the official OpenAI logo at the same size
-- **THEN** the glyph reads as a cube with straight strokes rather than an interlaced curved knot and is not a traced or scaled copy of it
+#### Scenario: Glyph review
+- **WHEN** the 256 pixel image is inspected
+- **THEN** all six links are complete, every crossing alternates over and under, and no link is cut by a visible seam
 
 ### Requirement: Vector source of truth
 All committed raster icon files SHALL be generated from committed SVG source files by one documented repository command, without manual pixel editing, so that any future change edits only the SVG sources.

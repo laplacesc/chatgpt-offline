@@ -1,29 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#10A37F"/>
-      <stop offset="1" stop-color="#0D8A6A"/>
-    </linearGradient>
-    <linearGradient id="highlight" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
-      <stop offset="0.3" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.08"/>
-    </linearGradient>
-  </defs>
-  <rect width="100" height="100" rx="22" fill="url(#tile)"/>
-  <rect x="0.5" y="0.5" width="99" height="99" rx="21.5" fill="none" stroke="url(#highlight)" stroke-width="1"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" transform="translate(47 47)">
-    <polygon points="0,-30 26,-15 26,15 0,30 -26,15 -26,-15"/>
-    <line x1="0" y1="0" x2="-26" y2="-15"/>
-    <line x1="0" y1="0" x2="26" y2="-15"/>
-    <line x1="0" y1="0" x2="0" y2="30"/>
-  </g>
-  <g transform="translate(70 70)">
-    <rect width="24" height="24" rx="6" fill="#FFFFFF" stroke="#0D8A6A" stroke-width="2"/>
-    <g fill="none" stroke="#0D8A6A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" transform="translate(12 12)">
-      <line x1="0" y1="-6" x2="0" y2="2"/>
-      <polyline points="-3.8,-1.5 0,2.5 3.8,-1.5"/>
-      <path d="M-5.5 3V6H5.5V3"/>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="62 62 900 900">
+<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F2F2F3"/></linearGradient><clipPath id="cl"><path d="M0 0 L350.0 -606.2 A700 700 0 0 1 700.0 0.0 Z"/></clipPath></defs>
+<rect x="72" y="72" width="880" height="880" rx="204" ry="204" fill="url(#tile)"/><rect x="72.75" y="72.75" width="878.5" height="878.5" rx="203.25" fill="none" stroke="#000" stroke-opacity=".08" stroke-width="1.5"/>
+<g transform="translate(480 480)"><g transform="rotate(0)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(60)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(120)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(180)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(240)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g transform="rotate(300)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g><g clip-path="url(#cl)"><g fill="none" stroke="#FFFFFF" stroke-width="60"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g><g fill="none" stroke="#0D0D0D" stroke-width="36"><rect x="38.0" y="-240" width="116" height="200" rx="58.0"/></g></g></g>
+<circle cx="764" cy="764" r="120" fill="#F3F3F4"/><circle cx="764" cy="764" r="100" fill="#10A37F"/><g fill="none" stroke="#FFFFFF" stroke-width="16.0" stroke-linecap="round" stroke-linejoin="round"><path d="M764 718.0 V776.0 M732.0 746.0 L764 778.0 L796.0 746.0"/><path d="M728.0 808.0 H800.0"/></g>
 </svg>
