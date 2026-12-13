@@ -1,4 +1,8 @@
-# ChatGPT Offline (Portable)
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="128" height="128" alt="ChatGPT Offline">
+</p>
+
+<h1 align="center">ChatGPT Offline (Portable)</h1>
 
 一个基于 **Tauri 2 + Rust + WinRT/Win32 原生 API** 构建的 Windows 便携版 ChatGPT 桌面端离线安装、迁移、官方包下载与安全卸载工具。
 
