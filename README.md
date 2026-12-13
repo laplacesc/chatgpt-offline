@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128.png" width="128" height="128" alt="ChatGPT Offline">
+  <img src="src-tauri/icons/source/app-icon.svg" width="128" height="128" alt="ChatGPT Offline">
 </p>
 
 <h1 align="center">ChatGPT Offline (Portable)</h1>
