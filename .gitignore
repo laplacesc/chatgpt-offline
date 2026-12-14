@@ -1,26 +1,27 @@
-# MSIX & offline package binaries
-pkg/*.msix
-pkg/*.msixbundle
-pkg/*.appx
-
-# Runtime logs & portable local config
-log/*.log
-config.json
-
-# Rust / Cargo build outputs
+# Rust / Cargo
 /target/
+**/*.rs.bk
 src-tauri/gen/
 
-# Frontend build & dependencies
+# Node / UI
 ui/node_modules/
 ui/dist/
 
-# Temporary design export artifacts
-.stitch-export/
+# Portable runtime artifacts & downloaded MSIX payloads
+pkg/*.msix
+pkg/*.msixbundle
+pkg/*.appx
+log/*.log
+config.json
+dist/
 
-# Tooling & OS noise
+# Tooling, OS & editor junk
+.stitch-export/
 /.pi/goals/
 /.pi/.goals-pool-snapshot.json
+.DS_Store
 Thumbs.db
 desktop.ini
-.DS_Store
+*.swp
+.idea/
+.vscode/

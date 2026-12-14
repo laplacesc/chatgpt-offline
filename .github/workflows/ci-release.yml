@@ -1,97 +1,99 @@
-name: Windows Portable CI & Release
+name: CI & Portable Release
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
     tags: ["v*"]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  test-and-package:
+  verify-and-build:
     runs-on: windows-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
+          node-version: "22"
+          cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
-      - name: Setup Rust toolchain (x64 + arm64)
+      - name: Install Rust targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
           components: clippy
 
-      - name: Cache Cargo registry & build
+      - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Install UI dependencies & build frontend
+      - name: Build UI
         working-directory: ui
         run: |
           npm ci
           npm run build
 
-      - name: Run Rust workspace tests (x64)
+      - name: Run Workspace Tests
         run: cargo test --workspace --locked
 
       - name: Lint Rust workspace (clippy, warnings denied)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Build portable Windows x64 executable
+      - name: Build x64 Portable Binary
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
 
-      - name: Build portable Windows arm64 executable
+      - name: Build arm64 Portable Binary
         run: cargo build --release --locked --target aarch64-pc-windows-msvc -p chatgpt-offline
 
-      - name: Assemble portable ZIP packages & SHA256SUMS
+      - name: Package Portable Archives
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          foreach ($item in @(
-            @{ Arch = 'x64'; Target = 'x86_64-pc-windows-msvc' },
-            @{ Arch = 'arm64'; Target = 'aarch64-pc-windows-msvc' }
+          foreach ($arch in @(
+            @{ name = "x64"; target = "x86_64-pc-windows-msvc" },
+            @{ name = "arm64"; target = "aarch64-pc-windows-msvc" }
           )) {
-            $stage = Join-Path dist ("ChatGPT-Offline-portable-win-" + $item.Arch)
-            New-Item -ItemType Directory -Force -Path (Join-Path $stage 'pkg') | Out-Null
-            Copy-Item ("target/" + $item.Target + "/release/ChatGPT-Offline.exe") (Join-Path $stage 'ChatGPT-Offline.exe')
-            if (Test-Path 'pkg/ChatGPT-License.xml') {
-              Copy-Item 'pkg/ChatGPT-License.xml' (Join-Path $stage 'pkg/ChatGPT-License.xml')
+            $stage = "dist/stage-$($arch.name)"
+            # Empty pkg/ is kept as a directory entry: ZipFile.CreateFromDirectory writes
+            # entries for empty folders, whereas Compress-Archive silently drops them.
+            New-Item -ItemType Directory -Force -Path "$stage/pkg" | Out-Null
+            Copy-Item "target/$($arch.target)/release/ChatGPT-Offline.exe" "$stage/ChatGPT-Offline.exe"
+            if (Test-Path "pkg/ChatGPT-License.xml") {
+              Copy-Item "pkg/ChatGPT-License.xml" "$stage/pkg/ChatGPT-License.xml"
             }
-            Copy-Item 'README.md' (Join-Path $stage 'README.md')
-            Copy-Item 'LICENSE' (Join-Path $stage 'LICENSE')
-            $zipPath = Join-Path dist ("ChatGPT-Offline-portable-win-" + $item.Arch + ".zip")
-            Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -Force
+            Copy-Item "README.md" "$stage/README.md"
+            Copy-Item "LICENSE" "$stage/LICENSE"
+
+            $zipPath = Join-Path (Resolve-Path dist) "ChatGPT-Offline-win-$($arch.name).zip"
+            [System.IO.Compression.ZipFile]::CreateFromDirectory(
+              (Resolve-Path $stage).Path, $zipPath,
+              [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            Remove-Item -Recurse -Force $stage
           }
 
-          Get-ChildItem dist/*.zip | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          Get-FileHash dist/*.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content -Encoding utf8 dist/SHA256SUMS.txt
 
-      - name: Upload portable artifacts
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: chatgpt-offline-portable-windows
-          path: |
-            dist/*.zip
-            dist/SHA256SUMS.txt
+          name: chatgpt-offline-portable
+          path: dist/*
 
-      - name: Publish GitHub Release on tag
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: ${{ github.ref_name }}
+          files: dist/*
           generate_release_notes: true
-          files: |
-            dist/*.zip
-            dist/SHA256SUMS.txt
