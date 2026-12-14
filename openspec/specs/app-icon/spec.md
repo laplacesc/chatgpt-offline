@@ -18,7 +18,7 @@ The portable ChatGPT Offline executable SHALL embed one icon resource containing
 - **THEN** the window title bar and taskbar button show the same ChatGPT Offline icon as the executable file in Explorer
 
 ### Requirement: Shared icon family grammar
-The icon SHALL use the family grammar shared with `claude-desktop-offline`: a full-bleed rounded-square tile with 22% corner radius, a subtle vertical tile gradient, a hairline edge, and a single bold glyph centered on the tile. ChatGPT Offline SHALL follow the official ChatGPT app icon look: a `#FFFFFF` to `#F2F2F3` tile with a hairline dark edge and a `#0D0D0D` glyph.
+The icon SHALL use the family grammar shared with `claude-desktop-offline`: a full-bleed rounded-square tile with 22% corner radius, a subtle vertical tile gradient, a hairline edge, and a single bold glyph centered on the tile. ChatGPT Offline SHALL follow the official ChatGPT app icon look in a warmer, layered rendering: a warm ivory `#FFFDF9` to `#EEEAE3` tile lit from the top left, a top-light/bottom-dark hairline edge, and a warm charcoal `#34312D` to `#121110` glyph whose over/under gaps reveal the tile, with a soft drop shadow on images at 128 pixels and above. Images at 64 pixels and below SHALL use a heavier, larger knot without the drop shadow so the strands stay legible.
 
 #### Scenario: Side-by-side family check
 - **WHEN** the ChatGPT Offline and Claude Offline icons are rendered next to each other at the same size on light and dark backgrounds

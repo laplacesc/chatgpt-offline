@@ -1,29 +1,8 @@
-import { useId } from "react";
+import brandIcon from "../../../src-tauri/icons/source/app-icon-small.svg";
 
-/** Brand mark: the app icon geometry (src-tauri/icons/source/app-icon-small.svg) scaled to 24 units. */
+/** Brand mark: the app icon's small-size source, so the UI and the executable icon never drift. */
 export function IconBrand({ className = "w-6 h-6" }: { className?: string }) {
-  const tileId = useId();
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={tileId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#10A37F" />
-          <stop offset="1" stopColor="#0D8A6A" />
-        </linearGradient>
-      </defs>
-      <rect width="24" height="24" rx="5.3" fill={`url(#${tileId})`} />
-      <g
-        stroke="#FFFFFF"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        transform="translate(12 12)"
-      >
-        <polygon points="0,-6.48 5.62,-3.24 5.62,3.24 0,6.48 -5.62,3.24 -5.62,-3.24" />
-        <path d="M0 0L-5.62 -3.24M0 0L5.62 -3.24M0 0V6.48" />
-      </g>
-    </svg>
-  );
+  return <img src={brandIcon} alt="" aria-hidden="true" draggable={false} className={className} />;
 }
 
 export function InstallIcon({ className = "w-4 h-4" }: { className?: string }) {
