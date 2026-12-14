@@ -560,7 +560,7 @@ fn downgrade_uses_in_place_update_and_never_uninstalls_on_failure() {
 }
 
 #[test]
-fn drive_migration_and_custom_drive_skip_provisioning() {
+fn drive_migration_and_custom_drive_install_provision_license() {
     let tmp = TempDir::new().unwrap();
     let pkg = tmp.path().join("ChatGPT-x64.msix");
     build_test_msix(&pkg, APP_PACKAGE_NAME, "1.2026.200.0", "x64", APP_PUBLISHER, false, 128);
@@ -595,7 +595,32 @@ fn drive_migration_and_custom_drive_skip_provisioning() {
     .unwrap();
     assert_eq!(res.action, "migrate_drive");
     assert_eq!(res.target_drive.as_deref(), Some("D:\\"));
-    assert!(!adapter.state.lock().unwrap().calls.iter().any(|c| c == "add_provisioned_package"));
+    assert!(res.provisioned);
+    assert!(adapter.state.lock().unwrap().calls.iter().any(|c| c == "add_provisioned_package"));
+
+    // Fresh install onto a chosen drive must still import ChatGPT-License.xml via provisioning.
+    let fresh_pkg = tmp.path().join("fresh").join("ChatGPT-x64.msix");
+    fs::create_dir_all(fresh_pkg.parent().unwrap()).unwrap();
+    build_test_msix(&fresh_pkg, APP_PACKAGE_NAME, "1.2026.200.0", "x64", APP_PUBLISHER, false, 128);
+    fs::write(fresh_pkg.with_file_name("ChatGPT-License.xml"), "<License/>").unwrap();
+    let adapter = MockPlatform::new(base_state());
+    let res = execute_install_with_min_size(
+        &adapter,
+        &paths,
+        &InstallRequest {
+            package_path: fresh_pkg,
+            install_drive: Some("D:".to_string()),
+            force: false,
+            skip_provision: false,
+            allow_downgrade: false,
+        },
+        64,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(res.action, "fresh_install");
+    assert!(res.provisioned);
+    assert!(adapter.state.lock().unwrap().calls.iter().any(|c| c == "add_provisioned_package"));
 }
 
 #[test]
