@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ChatGPT Offline",
-  "version": "2.1.1",
-  "identifier": "io.github.chatgpt-offline.portable",
+  "version": "2.1.2",
+  "identifier": "io.github.chatgpt-offline",
   "build": {
     "beforeDevCommand": "npm --prefix ../ui run dev",
     "devUrl": "http://localhost:1420",
