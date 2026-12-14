@@ -341,6 +341,58 @@ fn push_warning(warning: &mut Option<String>, new: String) {
     });
 }
 
+/// Provisions machine-wide with the sibling `ChatGPT-License.xml`; this is the only path that imports
+/// the offline license, without which activation needs online licensing (0x80072EE2 when unreachable).
+/// Failures are non-fatal and recorded in `warning`. Returns whether provisioning succeeded.
+fn provision_with_license<F: FnMut(DeploymentStepEvent)>(
+    adapter: &dyn PlatformAdapter,
+    package_path: &Path,
+    logger: &mut Option<RunLogger>,
+    on_event: &mut F,
+    warning: &mut Option<String>,
+) -> bool {
+    let mut emit = |message: String, level: &str| {
+        if let Some(l) = logger.as_mut() {
+            l.log(level, &format!("[6/6 provision] {message}"));
+        }
+        on_event(DeploymentStepEvent {
+            step: 6,
+            total_steps: 6,
+            phase: "provision".to_string(),
+            message,
+            progress_pct: Some(98),
+            level: level.to_string(),
+        });
+    };
+    let lic = match package_path
+        .parent()
+        .map(|p| p.join("ChatGPT-License.xml"))
+        .filter(|p| p.is_file())
+    {
+        Some(lic) => lic,
+        None => {
+            emit("No valid ChatGPT-License.xml beside package; skipping machine-wide provisioning.".to_string(), "INFO");
+            return false;
+        }
+    };
+    if let Err(err) = validate_license_xml(&lic) {
+        push_warning(warning, format!("License XML invalid ({err}); skipped provisioning"));
+        emit(format!("License XML invalid ({err}); skipped provisioning."), "WARN");
+        return false;
+    }
+    match adapter.add_provisioned_package(package_path, Some(&lic)) {
+        Ok(()) => {
+            emit("Machine-wide provisioning completed.".to_string(), "INFO");
+            true
+        }
+        Err(err) => {
+            push_warning(warning, format!("Provisioning failed (non-fatal): {err}"));
+            emit(format!("Provisioning failed non-fatally: {err}"), "WARN");
+            false
+        }
+    }
+}
+
 pub fn execute_install<F>(
     adapter: &dyn PlatformAdapter,
     paths: &PortablePaths,
@@ -484,14 +536,22 @@ where
                             });
                         })?;
                         let final_loc = verify_installed_after_deploy(adapter)?.install_location;
+                        let mut warning: Option<String> = None;
+                        let provisioned = if req.skip_provision {
+                            emit_step(&mut logger, &mut on_event, 6, "provision", "Machine-wide provisioning skipped by user option.".to_string(), Some(95), "INFO");
+                            status.provisioned_present
+                        } else {
+                            provision_with_license(adapter, &req.package_path, &mut logger, &mut on_event, &mut warning)
+                                || status.provisioned_present
+                        };
                         emit_step(&mut logger, &mut on_event, 6, "done", format!("Migrated ChatGPT {} to {}", cur.version, want_root), Some(100), "INFO");
                         return Ok(InstallResult {
                             action,
                             installed_version: cur.version.clone(),
                             target_drive: Some(want_root.clone()),
                             install_location: final_loc,
-                            provisioned: status.provisioned_present,
-                            warning: None,
+                            provisioned,
+                            warning,
                             log_path,
                         });
                     }
@@ -559,47 +619,19 @@ where
         warning = Some(w);
     }
 
-    // Step 6: Optional Machine-Wide Provisioning (skipped on downgrade or custom drive)
+    // Step 6: Machine-wide provisioning with ChatGPT-License.xml (skipped on downgrade).
+    // Runs for custom drives too: DISM is the only path that imports the offline license;
+    // without it activation needs online licensing and fails with 0x80072EE2 when unreachable.
     let mut provisioned = false;
-    if req.skip_provision || is_downgrade || target_drive_root.is_some() {
+    if req.skip_provision || is_downgrade {
         let reason = if is_downgrade {
             "skipped for in-place downgrade"
-        } else if target_drive_root.is_some() {
-            "skipped for custom target drive"
         } else {
             "skipped by user option"
         };
         emit_step(&mut logger, &mut on_event, 6, "provision", format!("Machine-wide provisioning {reason}."), Some(95), "INFO");
     } else {
-        let sibling_license = req
-            .package_path
-            .parent()
-            .map(|p| p.join("ChatGPT-License.xml"))
-            .filter(|p| p.is_file());
-        let valid_license = match &sibling_license {
-            Some(lic) => match validate_license_xml(lic) {
-                Ok(()) => Some(lic.clone()),
-                Err(err) => {
-                    push_warning(&mut warning, format!("License XML invalid ({err}); skipped provisioning"));
-                    None
-                }
-            },
-            None => None,
-        };
-        if let Some(lic) = valid_license {
-            match adapter.add_provisioned_package(&req.package_path, Some(&lic)) {
-                Ok(()) => {
-                    provisioned = true;
-                    emit_step(&mut logger, &mut on_event, 6, "provision", "Machine-wide provisioning completed.".to_string(), Some(98), "INFO");
-                }
-                Err(err) => {
-                    push_warning(&mut warning, format!("Provisioning failed (non-fatal): {err}"));
-                    emit_step(&mut logger, &mut on_event, 6, "provision", format!("Provisioning failed non-fatally: {err}"), Some(98), "WARN");
-                }
-            }
-        } else {
-            emit_step(&mut logger, &mut on_event, 6, "provision", "No valid ChatGPT-License.xml beside package; skipping machine-wide provisioning.".to_string(), Some(98), "INFO");
-        }
+        provisioned = provision_with_license(adapter, &req.package_path, &mut logger, &mut on_event, &mut warning);
     }
 
     let final_loc = installed_after.install_location;

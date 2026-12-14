@@ -20,7 +20,7 @@
   - **发布者签名固定**：强制验证 Authenticode 有效，且按 X.500 RDN 解析后签名者 `CN` 与官方 `CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B` 完全一致（子串伪造会被拒绝）（`-Force` 不可绕过）。
   - **安全 UAC 提权通道**：仅在部署 `windows.service` 扩展或卸载清理时触发 UAC，通过 SDDL 限权命名管道通信并强校验 `OriginatingUserSid` 与子进程退出码；提权进程内的错误码、HRESULT 与提示原样回传到界面和 CLI。
   - **原地降级不丢数据**：使用 `ForceUpdateFromAnyVersion` 原地部署，绝不在降级失败时卸载用户现有版本。
-  - **自定义 NTFS 盘符迁移**：支持在任意剩余空间 `>= 3.00 GiB`（未四舍五入精确字节判定）的固定 NTFS 盘符上安装或迁移，自动跳过全用户预置以保护非系统盘目标。
+  - **自定义 NTFS 盘符迁移**：支持在任意剩余空间 `>= 3.00 GiB`（未四舍五入精确字节判定）的固定 NTFS 盘符上安装或迁移；安装或迁移到所选盘符时都会通过全用户预置导入 `ChatGPT-License.xml` 离线许可证（缺少许可证时启动报 `0x80072EE2`）。
   - **精准进程与服务清理**：卸载仅终止位于已验证官方安装目录内的归属进程；通过 SCM `1060`（`ERROR_SERVICE_DOES_NOT_EXIST`）验证 `CodexSandboxService.OpenAI.Codex` 已彻底清除；用户对话数据（`%LOCALAPPDATA%\OpenAI`）与 CLI 配置（`%USERPROFILE%\.codex`）默认保留，防火墙规则默认不删。
 - **官方包安全下载器**：直连 OpenAI 官方 CDN 流式下载 `ChatGPT-<arch>.msix` 与 `ChatGPT-License.xml`，支持取消、实时速度进度条、独立临时暂存目录、20 秒连接超时、可选的 HEAD 大小预检（服务器不支持 HEAD 时自动跳过）及完整签名验证后的原子替换。
 - **桌面工作台双语界面与统一图标家族**：与姊妹项目 `Claude Offline` 共享桌面工作台布局（**ChatGPT Emerald 绿色 `#10A37F` / `#34C39F`**）——全局顶栏实时展示宿主机状态、左侧导航栏常驻便携模式卡片、窗口级 `.msix` / `.msixbundle` 拖放遮罩识别、底部固定操作栏与可展开任务进度抽屉；支持实时 `zh-CN` / `en-US` 与跟随系统/浅色/深色三态主题切换，零外部 CDN 字体依赖。应用图标与 `Claude Offline` 共享圆角方块与离线包角标家族语法，内嵌 16–256px 7 层 RGBA ICO 并由 SVG 源文件确定性生成。

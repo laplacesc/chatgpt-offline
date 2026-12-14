@@ -40,7 +40,7 @@ The installer SHALL skip identical-version reinstallation unless forced (while s
 - **THEN** the engine initializes or locates the `D:` app volume and migrates the existing package to `D:`
 
 ### Requirement: Sideloading policy, package deployment, and machine-wide provisioning
-When elevated, the installer SHALL ensure trusted sideloading policy is enabled, install the MSIX package for the current user (migrating or targeting the custom NTFS volume when specified), and provision the package machine-wide unless skipped by `--skip-provision`, downgrade mode, custom install drive, or lack of administrator privileges.
+When elevated, the installer SHALL ensure trusted sideloading policy is enabled, install the MSIX package for the current user (migrating or targeting the custom NTFS volume when specified), and provision the package machine-wide unless skipped by `--skip-provision`, downgrade mode, or lack of administrator privileges. Choosing a custom install drive or migrating to another drive SHALL NOT skip provisioning, because provisioning with `ChatGPT-License.xml` is what imports the offline license required for app activation.
 
 #### Scenario: Package requires system service without administrator rights
 - **WHEN** a non-elevated caller attempts to deploy a package whose manifest declares a `windows.service` extension

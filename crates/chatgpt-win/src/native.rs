@@ -436,7 +436,8 @@ fn find_or_add_volume(pm: &PackageManager, drive_root: &str) -> Result<PackageVo
             }
         }
     }
-    let store_path = HSTRING::from(drive_root);
+    // AddPackageVolumeAsync rejects a trailing backslash ("D:\"), so pass "D:".
+    let store_path = HSTRING::from(drive_root.trim_end_matches(['\\', '/']));
     let op = pm
         .AddPackageVolumeAsync(&store_path)
         .map_err(|e| AppError::InvalidDrive {
