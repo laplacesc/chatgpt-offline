@@ -1,0 +1,30 @@
+name: Mirror to Codeberg
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  delete:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'   # 每日兜底：推送到不含本文件的分支不会触发 push 事件
+permissions:
+  contents: read
+concurrency:
+  group: codeberg-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository_owner == 'laplacesc'   # 他人 fork 没有 secret，跳过
+    runs-on: ubuntu-latest
+    steps:
+      - name: Push all branches and tags to Codeberg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          git clone --bare "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo.git
+          cd repo.git
+          git push --force --prune "https://laplacesc:${CODEBERG_TOKEN}@codeberg.org/laplacesc/${REPO_NAME}.git" \
+            'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
