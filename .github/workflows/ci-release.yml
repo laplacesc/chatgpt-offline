@@ -22,6 +22,14 @@ jobs:
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
+      - name: Check release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          title="$(node scripts/check-release-notes.mjs "$GITHUB_REF_NAME")"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust targets
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -93,5 +101,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.notes.outputs.title }}
+          body_path: docs/releases/${{ github.ref_name }}.md
           files: dist/*
-          generate_release_notes: true
