@@ -72,7 +72,7 @@ jobs:
               Copy-Item "pkg/ChatGPT-License.xml" "$stage/pkg/ChatGPT-License.xml"
             }
             Copy-Item "README.md" "$stage/README.md"
-            Copy-Item "README.zh-CN.md" "$stage/README.zh-CN.md"
+            Copy-Item "README.zh.md" "$stage/README.zh.md"
             Copy-Item "LICENSE" "$stage/LICENSE"
 
             $zipPath = Join-Path (Resolve-Path dist) "ChatGPT-Offline-win-$($arch.name).zip"

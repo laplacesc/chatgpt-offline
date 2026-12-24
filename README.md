@@ -1,10 +1,14 @@
+# ChatGPT Offline _(chatgpt-offline)_
+
 <p align="center">
   <img src="src-tauri/icons/source/app-icon.svg" width="128" height="128" alt="ChatGPT Offline">
 </p>
 
-<h1 align="center">ChatGPT Offline (Portable)</h1>
+[![standard-readme compliant](https://img.shields.io/badge/readme%20style-standard-brightgreen.svg)](https://github.com/RichardLitt/standard-readme)
 
-English | [简体中文](README.zh-CN.md)
+Portable Windows offline installer and manager for ChatGPT Desktop
+
+English | [简体中文](README.zh.md)
 
 A portable offline installer, migration, official package downloader and safe uninstall tool for the ChatGPT desktop app on Windows, built with **Tauri 2 + Rust + native WinRT/Win32 APIs**.
 
@@ -12,9 +16,21 @@ No installation and no PowerShell execution policy setup: extract it to a USB dr
 
 > **Related project**: Looking for the same kind of portable offline installer for **Claude Desktop**? See the sister project [**Claude Offline**](https://github.com/laplacesc/claude-desktop-offline): a portable single-file tool with the same Tauri 2 + Rust native WinRT/Win32 architecture for offline installation, cross-drive migration, official package download and safe uninstall of Claude Desktop.
 
----
+## Table of Contents
 
-## Core features
+- [Background](#background)
+- [Install](#install)
+- [Usage](#usage)
+- [Portable directory layout](#portable-directory-layout)
+- [Troubleshooting](#troubleshooting)
+- [Repository layout](#repository-layout)
+- [Maintainers](#maintainers)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Background
+
+### Core features
 
 - **Truly portable (Portable-First)**: a single `ChatGPT-Offline.exe`. Packages, config and logs are stored next to the program by default (`./pkg`, `./config.json`, `./log`). If the media is read-only (such as a read-only USB drive or optical disc), logs and config automatically fall back to `%TEMP%\ChatGPT-Offline\` with a notice in the UI, without blocking startup. WebView2 browser data always lives in `%TEMP%\ChatGPT-Offline\webview2` and is never written to the portable media.
 - **Zero external script dependencies**: pure Rust calling native Windows WinRT/Win32 APIs (`PackageManager`, `WinVerifyTrust`, `CryptQueryObject`, `OpenSCManagerW`, `ShellExecuteExW`), with no more PowerShell 5.1/7 differences, console mojibake or execution policy restrictions.
@@ -27,22 +43,42 @@ No installation and no PowerShell execution policy setup: extract it to a USB dr
 - **Secure official package downloader**: streams `ChatGPT-<arch>.msix` and `ChatGPT-License.xml` directly from the official OpenAI CDN, with cancellation, a live speed progress bar, a separate temporary staging directory, a 20-second connect timeout, an optional HEAD size precheck (skipped automatically if the server does not support HEAD) and atomic replacement after full signature verification.
 - **Bilingual desktop workbench UI and unified icon family**: shares the desktop workbench layout with the sister project `Claude Offline` (**ChatGPT Emerald green `#10A37F` / `#34C39F`**): a global top bar with live host status, a portable mode card pinned in the left sidebar, a window-wide `.msix` / `.msixbundle` drag-and-drop overlay, a fixed bottom action bar and an expandable task progress drawer. Supports live `zh-CN` / `en-US` switching and System/Light/Dark themes, with no external CDN font dependencies. The app icon shares the rounded-square and offline package badge family syntax with `Claude Offline`, embeds a 7-layer 16–256px RGBA ICO and is generated deterministically from SVG source files.
 
----
+## Install
 
-## Portable directory layout
+Download the portable package for your architecture (`ChatGPT-Offline-win-x64.zip` or `ChatGPT-Offline-win-arm64.zip`) from [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases), check it against `SHA256SUMS.txt` and extract it. Using the GitHub CLI for x64:
 
-```text
-ChatGPT-Offline-portable/
-├── ChatGPT-Offline.exe   # Main program (no arguments starts the GUI, a subcommand runs the CLI)
-├── pkg/                  # Offline package directory (auto-scans ChatGPT-<arch>.msix and License XML)
-│   └── ChatGPT-License.xml
-├── log/                  # Timestamped diagnostic log for each install/uninstall
-└── config.json           # Portable preferences (language, theme, default drive and architecture)
+```powershell
+gh release download --repo laplacesc/chatgpt-offline --pattern ChatGPT-Offline-win-x64.zip --pattern SHA256SUMS.txt
+Get-FileHash .\ChatGPT-Offline-win-x64.zip -Algorithm SHA256
+Expand-Archive .\ChatGPT-Offline-win-x64.zip -DestinationPath .\ChatGPT-Offline
 ```
 
----
+### Build from source
 
-## Graphical interface (GUI)
+Requirements: Windows 10 (19041+) / Windows 11, Rust 1.85+ (MSVC toolchain), Node.js 22+.
+
+```powershell
+# 1. Build the frontend static assets
+cd ui
+npm ci
+npm run build
+cd ..
+
+# 2. Run the Rust unit and contract tests
+cargo test --workspace --locked
+
+# 3. Build the single-file portable executable (x64)
+cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
+# Output: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
+```
+
+> Note: `src-tauri/Cargo.toml` enables the `custom-protocol` feature by default to embed the `ui/dist` static assets into the single-file portable build (so run `npm --prefix ui run build` first). To debug with frontend hot reload locally, start `npm --prefix ui run dev`, then use `cargo run -p chatgpt-offline --no-default-features` to connect to `http://localhost:1420`.
+>
+> Icons: after editing `src-tauri/icons/source/*.svg`, run `npm --prefix ui run icons` to regenerate `src-tauri/icons/*` (PNG and ICO), then rebuild.
+
+## Usage
+
+### Graphical interface (GUI)
 
 Double-click `ChatGPT-Offline.exe`. The top status bar shows the installed version, Windows version and architecture, administrator rights, sideloading status and the language/theme switches; the bottom of the left sidebar keeps the portable mode card and the `./pkg` shortcut:
 
@@ -51,7 +87,7 @@ Double-click `ChatGPT-Offline.exe`. The top status bar shows the installed versi
 3. **Uninstall & Cleanup**: a 4-item live inventory at the top shows the MSIX package, all-user provisioning, `CodexSandboxService` and owned running processes (retry is available if detection fails). Separate sections show sensitive data cleanup items that are unchecked by default (the actually detected `%LOCALAPPDATA%\OpenAI` and the `~/.codex` path marked as high risk) and the safety boundary notes.
 4. **Logs & Diagnostics**: a full-height two-pane diagnostic workbench. The left pane has file name search and operation type tags (Install/Uninstall/Download); the right pane has `All`/`INFO`/`WARN`/`ERROR` level filters, keyword search in the log body, word wrap, line numbers and level coloring, one-click copy of the log body and the full diagnostic summary, and shortcuts to open `pkg/` and `log/`.
 
-### Screenshots
+#### Screenshots
 
 | Install & Migrate (Light) | Install & Migrate (Dark) |
 |---|---|
@@ -65,9 +101,7 @@ Double-click `ChatGPT-Offline.exe`. The top status bar shows the installed versi
 
 ![Run Logs & Diagnostics](docs/screenshots/logs.png)
 
----
-
-## Command-line (CLI) mode
+### CLI
 
 Call the same `ChatGPT-Offline.exe` from PowerShell / CMD (it attaches to the parent console automatically and supports `--json` output):
 
@@ -91,7 +125,16 @@ Call the same `ChatGPT-Offline.exe` from PowerShell / CMD (it attaches to the pa
 .\ChatGPT-Offline.exe uninstall --force --remove-user-data --remove-cli-config
 ```
 
----
+## Portable directory layout
+
+```text
+ChatGPT-Offline-portable/
+├── ChatGPT-Offline.exe   # Main program (no arguments starts the GUI, a subcommand runs the CLI)
+├── pkg/                  # Offline package directory (auto-scans ChatGPT-<arch>.msix and License XML)
+│   └── ChatGPT-License.xml
+├── log/                  # Timestamped diagnostic log for each install/uninstall
+└── config.json           # Portable preferences (language, theme, default drive and architecture)
+```
 
 ## Troubleshooting
 
@@ -102,8 +145,6 @@ Call the same `ChatGPT-Offline.exe` from PowerShell / CMD (it attaches to the pa
 - **`DEPLOY_UNVERIFIED` / package not found after deployment**: Windows reported a successful deployment but `OpenAI.Codex` could not be queried afterwards; reboot and retry, and check the install log under `log/`.
 - **`0x80073CF9` / not enough space on the system or target drive**: the target fixed NTFS partition needs at least `3 GiB` (`3,221,225,472` bytes) free.
 - **Running from read-only media**: when the directory containing `ChatGPT-Offline.exe` is not writable, `pkg/` is still read from next to the executable, and logs and config are written to `%TEMP%\ChatGPT-Offline\` automatically.
-
----
 
 ## Repository layout
 
@@ -116,33 +157,14 @@ Call the same `ChatGPT-Offline.exe` from PowerShell / CMD (it attaches to the pa
 └── .github/workflows/  # Windows x64 / arm64 automated test and portable package build/release pipeline
 ```
 
----
+## Maintainers
 
-## Build from source
+[@laplacesc](https://github.com/laplacesc)
 
-Requirements: Windows 10 (19041+) / Windows 11, Rust 1.85+ (MSVC toolchain), Node.js 22+.
+## Contributing
 
-```powershell
-# 1. Build the frontend static assets
-cd ui
-npm ci
-npm run build
-cd ..
-
-# 2. Run the Rust unit and contract tests
-cargo test --workspace --locked
-
-# 3. Build the single-file portable executable (x64)
-cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
-# Output: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
-```
-
-> Note: `src-tauri/Cargo.toml` enables the `custom-protocol` feature by default to embed the `ui/dist` static assets into the single-file portable build (so run `npm --prefix ui run build` first). To debug with frontend hot reload locally, start `npm --prefix ui run dev`, then use `cargo run -p chatgpt-offline --no-default-features` to connect to `http://localhost:1420`.
->
-> Icons: after editing `src-tauri/icons/source/*.svg`, run `npm --prefix ui run icons` to regenerate `src-tauri/icons/*` (PNG and ICO), then rebuild.
-
----
+Ask questions in [GitHub issues](https://github.com/laplacesc/chatgpt-offline/issues). Pull requests are accepted; CI builds the frontend, runs `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`, and builds the x64 and arm64 executables.
 
 ## License
 
-See [LICENSE](LICENSE).
+[MIT](LICENSE) © laplacesc

@@ -1,8 +1,12 @@
+# ChatGPT Offline _(chatgpt-offline)_
+
 <p align="center">
   <img src="src-tauri/icons/source/app-icon.svg" width="128" height="128" alt="ChatGPT Offline">
 </p>
 
-<h1 align="center">ChatGPT Offline (Portable)</h1>
+[![standard-readme compliant](https://img.shields.io/badge/readme%20style-standard-brightgreen.svg)](https://github.com/RichardLitt/standard-readme)
+
+ChatGPT Desktop 的 Windows 便携版离线安装与管理工具
 
 [English](README.md) | 简体中文
 
@@ -12,9 +16,21 @@
 
 > **相关项目**：需要 **Claude Desktop** 同款便携离线安装器？欢迎查看姊妹项目 [**Claude Offline**](https://github.com/laplacesc/claude-desktop-offline) —— 同样基于 Tauri 2 + Rust 原生 WinRT/Win32 架构的绿色单文件 Claude Desktop 离线安装、跨盘迁移、官方包下载与安全卸载工具。
 
----
+## 目录
 
-## 核心特性
+- [背景](#背景)
+- [安装](#安装)
+- [使用](#使用)
+- [便携目录结构](#便携目录结构)
+- [常见问题排查](#常见问题排查)
+- [仓库架构](#仓库架构)
+- [维护者](#维护者)
+- [贡献](#贡献)
+- [许可证](#许可证)
+
+## 背景
+
+### 核心特性
 
 - **真正便携（Portable-First）**：单文件 `ChatGPT-Offline.exe`，安装包、配置、日志默认存储在程序同级目录（`./pkg`、`./config.json`、`./log`）；若所在介质只读（如只读 U 盘或光盘），日志与配置自动降级到 `%TEMP%\ChatGPT-Offline\` 并在界面提示，不阻塞启动。WebView2 浏览器数据始终放在 `%TEMP%\ChatGPT-Offline\webview2`，不会写入便携介质。
 - **零外部脚本依赖**：纯 Rust 调用 Windows 原生 WinRT/Win32 API（`PackageManager`、`WinVerifyTrust`、`CryptQueryObject`、`OpenSCManagerW`、`ShellExecuteExW`），彻底告别 PowerShell 5.1/7 差异、控制台乱码与执行策略限制。
@@ -27,22 +43,42 @@
 - **官方包安全下载器**：直连 OpenAI 官方 CDN 流式下载 `ChatGPT-<arch>.msix` 与 `ChatGPT-License.xml`，支持取消、实时速度进度条、独立临时暂存目录、20 秒连接超时、可选的 HEAD 大小预检（服务器不支持 HEAD 时自动跳过）及完整签名验证后的原子替换。
 - **桌面工作台双语界面与统一图标家族**：与姊妹项目 `Claude Offline` 共享桌面工作台布局（**ChatGPT Emerald 绿色 `#10A37F` / `#34C39F`**）——全局顶栏实时展示宿主机状态、左侧导航栏常驻便携模式卡片、窗口级 `.msix` / `.msixbundle` 拖放遮罩识别、底部固定操作栏与可展开任务进度抽屉；支持实时 `zh-CN` / `en-US` 与跟随系统/浅色/深色三态主题切换，零外部 CDN 字体依赖。应用图标与 `Claude Offline` 共享圆角方块与离线包角标家族语法，内嵌 16–256px 7 层 RGBA ICO 并由 SVG 源文件确定性生成。
 
----
+## 安装
 
-## 便携目录结构
+从 [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases) 下载对应架构的便携包（`ChatGPT-Offline-win-x64.zip` 或 `ChatGPT-Offline-win-arm64.zip`），用 `SHA256SUMS.txt` 校验后解压。以下为使用 GitHub CLI 获取 x64 版本：
 
-```text
-ChatGPT-Offline-portable/
-├── ChatGPT-Offline.exe   # 主程序（无参启动 GUI，带子命令运行 CLI）
-├── pkg/                  # 离线安装包目录（自动扫描 ChatGPT-<arch>.msix 与 License XML）
-│   └── ChatGPT-License.xml
-├── log/                  # 每次安装/卸载的带时间戳诊断日志
-└── config.json           # 便携偏好设置（语言、主题、默认盘符与架构）
+```powershell
+gh release download --repo laplacesc/chatgpt-offline --pattern ChatGPT-Offline-win-x64.zip --pattern SHA256SUMS.txt
+Get-FileHash .\ChatGPT-Offline-win-x64.zip -Algorithm SHA256
+Expand-Archive .\ChatGPT-Offline-win-x64.zip -DestinationPath .\ChatGPT-Offline
 ```
 
----
+### 从源码构建
 
-## 图形界面（GUI）使用
+环境要求：Windows 10 (19041+) / Windows 11、Rust 1.85+（MSVC 工具链）、Node.js 22+。
+
+```powershell
+# 1. 构建前端静态资源
+cd ui
+npm ci
+npm run build
+cd ..
+
+# 2. 运行 Rust 单元测试与契约测试
+cargo test --workspace --locked
+
+# 3. 构建单文件便携版可执行文件（x64）
+cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
+# 产物位于: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
+```
+
+> 说明：`src-tauri/Cargo.toml` 默认启用 `custom-protocol` 特性以将 `ui/dist` 静态资源内嵌进单文件便携版（因此需先执行 `npm --prefix ui run build`）。若在本地调试前端热更新，可先启动 `npm --prefix ui run dev`，再用 `cargo run -p chatgpt-offline --no-default-features` 连接 `http://localhost:1420`。
+>
+> 图标：修改 `src-tauri/icons/source/*.svg` 后，执行 `npm --prefix ui run icons` 重新生成 `src-tauri/icons/*`（PNG 与 ICO），再重新构建。
+
+## 使用
+
+### 图形界面（GUI）使用
 
 双击运行 `ChatGPT-Offline.exe`，顶部状态栏全局展示已安装版本、Windows 版本与架构、管理员权限、旁加载状态及语言/主题切换，左侧导航栏底部常驻便携模式与 `./pkg` 快捷入口：
 
@@ -51,7 +87,7 @@ ChatGPT-Offline-portable/
 3. **卸载与清理（Uninstall & Cleanup）**：顶部 4 项实时资产清单展示 MSIX 应用包、全用户预置、`CodexSandboxService` 与归属运行进程（检测失败时可重试）；分区展示默认不勾选的敏感数据清理项（实际检测到的 `%LOCALAPPDATA%\OpenAI` 与标注高风险的 `~/.codex` 路径）与安全边界说明。
 4. **日志与诊断（Logs & Diagnostics）**：满高左右分栏诊断工作台，左侧支持文件名检索与操作类型标签（安装/卸载/下载），右侧提供 `全部`/`INFO`/`WARN`/`ERROR` 级别过滤、日志正文关键词搜索、自动换行、行号与级别着色、一键复制日志正文与完整诊断摘要，以及快捷打开 `pkg/` 与 `log/` 目录。
 
-### 界面截图
+#### 界面截图
 
 | 安装与迁移（浅色） | 安装与迁移（深色） |
 |---|---|
@@ -65,9 +101,7 @@ ChatGPT-Offline-portable/
 
 ![运行日志与诊断](docs/screenshots/logs.png)
 
----
-
-## 命令行（CLI）模式
+### CLI
 
 在 PowerShell / CMD 中直接调用同一个 `ChatGPT-Offline.exe`（自动附加父控制台，支持 `--json` 输出）：
 
@@ -91,7 +125,16 @@ ChatGPT-Offline-portable/
 .\ChatGPT-Offline.exe uninstall --force --remove-user-data --remove-cli-config
 ```
 
----
+## 便携目录结构
+
+```text
+ChatGPT-Offline-portable/
+├── ChatGPT-Offline.exe   # 主程序（无参启动 GUI，带子命令运行 CLI）
+├── pkg/                  # 离线安装包目录（自动扫描 ChatGPT-<arch>.msix 与 License XML）
+│   └── ChatGPT-License.xml
+├── log/                  # 每次安装/卸载的带时间戳诊断日志
+└── config.json           # 便携偏好设置（语言、主题、默认盘符与架构）
+```
 
 ## 常见问题排查
 
@@ -102,8 +145,6 @@ ChatGPT-Offline-portable/
 - **`DEPLOY_UNVERIFIED` / 部署后找不到包**：Windows 报告部署成功但随后查询不到 `OpenAI.Codex`；请重启后重试，并查看 `log/` 下的安装日志。
 - **`0x80073CF9` / 系统盘或目标盘空间不足**：目标固定 NTFS 分区至少需要保留 `3 GiB`（`3,221,225,472` 字节）可用空间。
 - **只读介质运行**：当 `ChatGPT-Offline.exe` 所在目录不可写时，`pkg/` 仍从可执行文件旁读取，日志与配置自动写入 `%TEMP%\ChatGPT-Offline\`。
-
----
 
 ## 仓库架构
 
@@ -116,33 +157,14 @@ ChatGPT-Offline-portable/
 └── .github/workflows/  # Windows x64 / arm64 自动测试与便携包构建发布流水线
 ```
 
----
+## 维护者
 
-## 从源码构建
+[@laplacesc](https://github.com/laplacesc)
 
-环境要求：Windows 10 (19041+) / Windows 11、Rust 1.85+（MSVC 工具链）、Node.js 22+。
+## 贡献
 
-```powershell
-# 1. 构建前端静态资源
-cd ui
-npm ci
-npm run build
-cd ..
-
-# 2. 运行 Rust 单元测试与契约测试
-cargo test --workspace --locked
-
-# 3. 构建单文件便携版可执行文件（x64）
-cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
-# 产物位于: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
-```
-
-> 说明：`src-tauri/Cargo.toml` 默认启用 `custom-protocol` 特性以将 `ui/dist` 静态资源内嵌进单文件便携版（因此需先执行 `npm --prefix ui run build`）。若在本地调试前端热更新，可先启动 `npm --prefix ui run dev`，再用 `cargo run -p chatgpt-offline --no-default-features` 连接 `http://localhost:1420`。
->
-> 图标：修改 `src-tauri/icons/source/*.svg` 后，执行 `npm --prefix ui run icons` 重新生成 `src-tauri/icons/*`（PNG 与 ICO），再重新构建。
-
----
+有问题请在 [GitHub issues](https://github.com/laplacesc/chatgpt-offline/issues) 提出。欢迎提交 Pull Request；CI 会构建前端，运行 `cargo test --workspace --locked` 与 `cargo clippy --workspace --all-targets --locked -- -D warnings`，并构建 x64 与 arm64 可执行文件。
 
 ## 许可证
 
-详见 [LICENSE](LICENSE)。
+[MIT](LICENSE) © laplacesc
