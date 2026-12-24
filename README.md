@@ -4,143 +4,145 @@
 
 <h1 align="center">ChatGPT Offline (Portable)</h1>
 
-一个基于 **Tauri 2 + Rust + WinRT/Win32 原生 API** 构建的 Windows 便携版 ChatGPT 桌面端离线安装、迁移、官方包下载与安全卸载工具。
+English | [简体中文](README.zh-CN.md)
 
-无需安装、无需配置 PowerShell 执行策略，解压即可放进 U 盘或内网共享目录直接运行；同时保留完整的命令行（CLI）模式，方便静默部署与自动化运维。
+A portable offline installer, migration, official package downloader and safe uninstall tool for the ChatGPT desktop app on Windows, built with **Tauri 2 + Rust + native WinRT/Win32 APIs**.
 
-> **相关项目**：需要 **Claude Desktop** 同款便携离线安装器？欢迎查看姊妹项目 [**Claude Offline**](https://github.com/laplacesc/claude-desktop-offline) —— 同样基于 Tauri 2 + Rust 原生 WinRT/Win32 架构的绿色单文件 Claude Desktop 离线安装、跨盘迁移、官方包下载与安全卸载工具。
+No installation and no PowerShell execution policy setup: extract it to a USB drive or an intranet share and run it. A full command-line (CLI) mode is also included for silent deployment and automated operations.
 
----
-
-## 核心特性
-
-- **真正便携（Portable-First）**：单文件 `ChatGPT-Offline.exe`，安装包、配置、日志默认存储在程序同级目录（`./pkg`、`./config.json`、`./log`）；若所在介质只读（如只读 U 盘或光盘），日志与配置自动降级到 `%TEMP%\ChatGPT-Offline\` 并在界面提示，不阻塞启动。WebView2 浏览器数据始终放在 `%TEMP%\ChatGPT-Offline\webview2`，不会写入便携介质。
-- **零外部脚本依赖**：纯 Rust 调用 Windows 原生 WinRT/Win32 API（`PackageManager`、`WinVerifyTrust`、`CryptQueryObject`、`OpenSCManagerW`、`ShellExecuteExW`），彻底告别 PowerShell 5.1/7 差异、控制台乱码与执行策略限制。
-- **严格安全与信任基线**：
-  - **发布者签名固定**：强制验证 Authenticode 有效，且按 X.500 RDN 解析后签名者 `CN` 与官方 `CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B` 完全一致（子串伪造会被拒绝）（`-Force` 不可绕过）。
-  - **安全 UAC 提权通道**：仅在部署 `windows.service` 扩展或卸载清理时触发 UAC，通过 SDDL 限权命名管道通信并强校验 `OriginatingUserSid` 与子进程退出码；提权进程内的错误码、HRESULT 与提示原样回传到界面和 CLI。
-  - **原地降级不丢数据**：使用 `ForceUpdateFromAnyVersion` 原地部署，绝不在降级失败时卸载用户现有版本。
-  - **自定义 NTFS 盘符迁移**：支持在任意剩余空间 `>= 3.00 GiB`（未四舍五入精确字节判定）的固定 NTFS 盘符上安装或迁移；安装或迁移到所选盘符时都会通过全用户预置导入 `ChatGPT-License.xml` 离线许可证（缺少许可证时启动报 `0x80072EE2`）。
-  - **精准进程与服务清理**：卸载仅终止位于已验证官方安装目录内的归属进程；通过 SCM `1060`（`ERROR_SERVICE_DOES_NOT_EXIST`）验证 `CodexSandboxService.OpenAI.Codex` 已彻底清除；用户对话数据（`%LOCALAPPDATA%\OpenAI`）与 CLI 配置（`%USERPROFILE%\.codex`）默认保留，防火墙规则默认不删。
-- **官方包安全下载器**：直连 OpenAI 官方 CDN 流式下载 `ChatGPT-<arch>.msix` 与 `ChatGPT-License.xml`，支持取消、实时速度进度条、独立临时暂存目录、20 秒连接超时、可选的 HEAD 大小预检（服务器不支持 HEAD 时自动跳过）及完整签名验证后的原子替换。
-- **桌面工作台双语界面与统一图标家族**：与姊妹项目 `Claude Offline` 共享桌面工作台布局（**ChatGPT Emerald 绿色 `#10A37F` / `#34C39F`**）——全局顶栏实时展示宿主机状态、左侧导航栏常驻便携模式卡片、窗口级 `.msix` / `.msixbundle` 拖放遮罩识别、底部固定操作栏与可展开任务进度抽屉；支持实时 `zh-CN` / `en-US` 与跟随系统/浅色/深色三态主题切换，零外部 CDN 字体依赖。应用图标与 `Claude Offline` 共享圆角方块与离线包角标家族语法，内嵌 16–256px 7 层 RGBA ICO 并由 SVG 源文件确定性生成。
+> **Related project**: Looking for the same kind of portable offline installer for **Claude Desktop**? See the sister project [**Claude Offline**](https://github.com/laplacesc/claude-desktop-offline): a portable single-file tool with the same Tauri 2 + Rust native WinRT/Win32 architecture for offline installation, cross-drive migration, official package download and safe uninstall of Claude Desktop.
 
 ---
 
-## 便携目录结构
+## Core features
+
+- **Truly portable (Portable-First)**: a single `ChatGPT-Offline.exe`. Packages, config and logs are stored next to the program by default (`./pkg`, `./config.json`, `./log`). If the media is read-only (such as a read-only USB drive or optical disc), logs and config automatically fall back to `%TEMP%\ChatGPT-Offline\` with a notice in the UI, without blocking startup. WebView2 browser data always lives in `%TEMP%\ChatGPT-Offline\webview2` and is never written to the portable media.
+- **Zero external script dependencies**: pure Rust calling native Windows WinRT/Win32 APIs (`PackageManager`, `WinVerifyTrust`, `CryptQueryObject`, `OpenSCManagerW`, `ShellExecuteExW`), with no more PowerShell 5.1/7 differences, console mojibake or execution policy restrictions.
+- **Strict security and trust baseline**:
+  - **Pinned publisher signature**: Authenticode must be valid, and the signer `CN`, parsed as an X.500 RDN, must exactly match the official `CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B` (substring forgery is rejected) (`-Force` cannot bypass this).
+  - **Secure UAC elevation channel**: UAC is triggered only when deploying the `windows.service` extension or during uninstall cleanup. Communication goes over an SDDL-restricted named pipe with strict verification of `OriginatingUserSid` and the child process exit code; error codes, HRESULTs and hints from the elevated process are passed back to the UI and CLI unchanged.
+  - **In-place downgrade without data loss**: deploys in place with `ForceUpdateFromAnyVersion` and never uninstalls the user's existing version when a downgrade fails.
+  - **Migration to a custom NTFS drive**: install or migrate to any fixed NTFS drive with `>= 3.00 GiB` free (checked against exact, unrounded bytes). Installing or migrating to the selected drive imports the `ChatGPT-License.xml` offline license through all-user provisioning (without the license, launch fails with `0x80072EE2`).
+  - **Precise process and service cleanup**: uninstall only terminates owned processes located inside the verified official install directory; it confirms via SCM `1060` (`ERROR_SERVICE_DOES_NOT_EXIST`) that `CodexSandboxService.OpenAI.Codex` is completely removed. User conversation data (`%LOCALAPPDATA%\OpenAI`) and CLI config (`%USERPROFILE%\.codex`) are kept by default, and firewall rules are not deleted by default.
+- **Secure official package downloader**: streams `ChatGPT-<arch>.msix` and `ChatGPT-License.xml` directly from the official OpenAI CDN, with cancellation, a live speed progress bar, a separate temporary staging directory, a 20-second connect timeout, an optional HEAD size precheck (skipped automatically if the server does not support HEAD) and atomic replacement after full signature verification.
+- **Bilingual desktop workbench UI and unified icon family**: shares the desktop workbench layout with the sister project `Claude Offline` (**ChatGPT Emerald green `#10A37F` / `#34C39F`**): a global top bar with live host status, a portable mode card pinned in the left sidebar, a window-wide `.msix` / `.msixbundle` drag-and-drop overlay, a fixed bottom action bar and an expandable task progress drawer. Supports live `zh-CN` / `en-US` switching and System/Light/Dark themes, with no external CDN font dependencies. The app icon shares the rounded-square and offline package badge family syntax with `Claude Offline`, embeds a 7-layer 16–256px RGBA ICO and is generated deterministically from SVG source files.
+
+---
+
+## Portable directory layout
 
 ```text
 ChatGPT-Offline-portable/
-├── ChatGPT-Offline.exe   # 主程序（无参启动 GUI，带子命令运行 CLI）
-├── pkg/                  # 离线安装包目录（自动扫描 ChatGPT-<arch>.msix 与 License XML）
+├── ChatGPT-Offline.exe   # Main program (no arguments starts the GUI, a subcommand runs the CLI)
+├── pkg/                  # Offline package directory (auto-scans ChatGPT-<arch>.msix and License XML)
 │   └── ChatGPT-License.xml
-├── log/                  # 每次安装/卸载的带时间戳诊断日志
-└── config.json           # 便携偏好设置（语言、主题、默认盘符与架构）
+├── log/                  # Timestamped diagnostic log for each install/uninstall
+└── config.json           # Portable preferences (language, theme, default drive and architecture)
 ```
 
 ---
 
-## 图形界面（GUI）使用
+## Graphical interface (GUI)
 
-双击运行 `ChatGPT-Offline.exe`，顶部状态栏全局展示已安装版本、Windows 版本与架构、管理员权限、旁加载状态及语言/主题切换，左侧导航栏底部常驻便携模式与 `./pkg` 快捷入口：
+Double-click `ChatGPT-Offline.exe`. The top status bar shows the installed version, Windows version and architecture, administrator rights, sideloading status and the language/theme switches; the bottom of the left sidebar keeps the portable mode card and the `./pkg` shortcut:
 
-1. **安装与迁移（Install & Migrate）**：支持窗口任意区域拖入或浏览 `.msix`/`.msixbundle` 安装包，自动校验 OpenAI Authenticode 签名、版本关系（全新安装/升级/重装/降级）与 `CodexSandboxService` 提权需求；在带容量进度条与「已安装于此盘」标识的固定 NTFS 盘符卡中选择目标盘符（降级须显式勾选确认），并通过底部可展开的任务抽屉实时查看进度与 `HRESULT` 错误说明。
-2. **官方包下载（Download）**：选择 `x64` 或 `arm64` 架构（自动标注本机推荐架构）与输出目录，展示官方 CDN 源与实时下载遥测（已下载、速率、预计剩余、校验阶段），完成校验后展示 MSIX 与 `ChatGPT-License.xml` 路径并支持一键「前往安装」。
-3. **卸载与清理（Uninstall & Cleanup）**：顶部 4 项实时资产清单展示 MSIX 应用包、全用户预置、`CodexSandboxService` 与归属运行进程（检测失败时可重试）；分区展示默认不勾选的敏感数据清理项（实际检测到的 `%LOCALAPPDATA%\OpenAI` 与标注高风险的 `~/.codex` 路径）与安全边界说明。
-4. **日志与诊断（Logs & Diagnostics）**：满高左右分栏诊断工作台，左侧支持文件名检索与操作类型标签（安装/卸载/下载），右侧提供 `全部`/`INFO`/`WARN`/`ERROR` 级别过滤、日志正文关键词搜索、自动换行、行号与级别着色、一键复制日志正文与完整诊断摘要，以及快捷打开 `pkg/` 与 `log/` 目录。
+1. **Install & Migrate**: drag a `.msix`/`.msixbundle` package anywhere onto the window or browse for one; the OpenAI Authenticode signature, version relationship (fresh install/upgrade/reinstall/downgrade) and `CodexSandboxService` elevation requirement are checked automatically. Pick the target drive from the fixed NTFS drive cards, which have capacity bars and an "Installed Here" mark (a downgrade must be explicitly confirmed), and follow live progress and `HRESULT` error explanations in the expandable task drawer at the bottom.
+2. **Download**: choose the `x64` or `arm64` architecture (the recommended one for this machine is marked) and an output directory. Shows the official CDN source and live download telemetry (downloaded, speed, estimated time remaining, verification phase); after verification it shows the MSIX and `ChatGPT-License.xml` paths and offers one-click "Go to Install".
+3. **Uninstall & Cleanup**: a 4-item live inventory at the top shows the MSIX package, all-user provisioning, `CodexSandboxService` and owned running processes (retry is available if detection fails). Separate sections show sensitive data cleanup items that are unchecked by default (the actually detected `%LOCALAPPDATA%\OpenAI` and the `~/.codex` path marked as high risk) and the safety boundary notes.
+4. **Logs & Diagnostics**: a full-height two-pane diagnostic workbench. The left pane has file name search and operation type tags (Install/Uninstall/Download); the right pane has `All`/`INFO`/`WARN`/`ERROR` level filters, keyword search in the log body, word wrap, line numbers and level coloring, one-click copy of the log body and the full diagnostic summary, and shortcuts to open `pkg/` and `log/`.
 
-### 界面截图
+### Screenshots
 
-| 安装与迁移（浅色） | 安装与迁移（深色） |
+| Install & Migrate (Light) | Install & Migrate (Dark) |
 |---|---|
-| ![安装与迁移（浅色）](docs/screenshots/install.png) | ![安装与迁移（深色）](docs/screenshots/install-dark.png) |
+| ![Install & Migrate (Light)](docs/screenshots/install.png) | ![Install & Migrate (Dark)](docs/screenshots/install-dark.png) |
 
-| 官方包下载 | 卸载与清理 |
+| Download | Uninstall & Cleanup |
 |---|---|
-| ![官方包下载](docs/screenshots/download.png) | ![卸载与清理](docs/screenshots/uninstall.png) |
+| ![Download](docs/screenshots/download.png) | ![Uninstall & Cleanup](docs/screenshots/uninstall.png) |
 
-**运行日志与诊断**
+**Run Logs & Diagnostics**
 
-![运行日志与诊断](docs/screenshots/logs.png)
+![Run Logs & Diagnostics](docs/screenshots/logs.png)
 
 ---
 
-## 命令行（CLI）模式
+## Command-line (CLI) mode
 
-在 PowerShell / CMD 中直接调用同一个 `ChatGPT-Offline.exe`（自动附加父控制台，支持 `--json` 输出）：
+Call the same `ChatGPT-Offline.exe` from PowerShell / CMD (it attaches to the parent console automatically and supports `--json` output):
 
 ```powershell
-# 查看本机环境、安装状态、盘符空间与服务状态
+# Show the local environment, install status, drive space and service status
 .\ChatGPT-Offline.exe status --json
 
-# 下载官方安装包到便携 ./pkg 目录
+# Download the official package to the portable ./pkg directory
 .\ChatGPT-Offline.exe download --arch x64 --out .\pkg
 
-# 安装或迁移到指定 NTFS 盘符（例如 D:\）
+# Install or migrate to a specific NTFS drive (e.g. D:\)
 .\ChatGPT-Offline.exe install --package .\pkg\ChatGPT-x64.msix --drive D
 
-# 原地降级或强制重装
+# In-place downgrade or forced reinstall
 .\ChatGPT-Offline.exe install --package .\pkg\ChatGPT-x64.msix --allow-downgrade
 
-# 安全卸载（默认保留用户数据与防火墙规则）
+# Safe uninstall (keeps user data and firewall rules by default)
 .\ChatGPT-Offline.exe uninstall --force
 
-# 彻底卸载并移除用户数据与 CLI 配置
+# Full uninstall, also removing user data and CLI config
 .\ChatGPT-Offline.exe uninstall --force --remove-user-data --remove-cli-config
 ```
 
 ---
 
-## 常见问题排查
+## Troubleshooting
 
-- **`0x80073D28` / 服务提权失败**：ChatGPT 清单声明了 `CodexSandboxService`（`windows.service`），必须使用管理员权限部署；请确认 UAC 弹窗已允许提权。取消 UAC 时会提示“需要管理员权限”，但不会附带该 HRESULT。
-- **服务状态 `1072`（Marked for Delete）、服务注册表残留或 Windows 待重启**：旧版 `CodexSandboxService` 尚未彻底删除，或 Windows Servicing（`RebootPending` / `RebootRequired`）处于挂起重启状态；安装会在部署前停止并提示 `DEPLOY_REBOOT_REQUIRED`，请先重启 Windows 再重新安装。普通的 `PendingFileRenameOperations` 不会阻止安装。
-- **`0x80073D02` / 文件被占用**：请先关闭所有 ChatGPT / Codex 窗口与托盘进程后重试。
-- **`0x80073D06` / 已安装更高版本**：如需安装旧版本，请勾选原地降级或在 CLI 中添加 `--allow-downgrade`；若系统不支持原地降级（`DEPLOY_DOWNGRADE_UNSUPPORTED`），请先卸载再安装。
-- **`DEPLOY_UNVERIFIED` / 部署后找不到包**：Windows 报告部署成功但随后查询不到 `OpenAI.Codex`；请重启后重试，并查看 `log/` 下的安装日志。
-- **`0x80073CF9` / 系统盘或目标盘空间不足**：目标固定 NTFS 分区至少需要保留 `3 GiB`（`3,221,225,472` 字节）可用空间。
-- **只读介质运行**：当 `ChatGPT-Offline.exe` 所在目录不可写时，`pkg/` 仍从可执行文件旁读取，日志与配置自动写入 `%TEMP%\ChatGPT-Offline\`。
+- **`0x80073D28` / service elevation failed**: the ChatGPT manifest declares `CodexSandboxService` (`windows.service`), which must be deployed with administrator rights; make sure you allowed elevation in the UAC prompt. Cancelling UAC shows "Administrator privilege required", but without this HRESULT.
+- **Service status `1072` (Marked for Delete), leftover service registry entries or a pending Windows reboot**: the old `CodexSandboxService` has not been fully deleted yet, or Windows Servicing (`RebootPending` / `RebootRequired`) is waiting for a reboot. Installation stops before deployment with `DEPLOY_REBOOT_REQUIRED`; reboot Windows first, then install again. Ordinary `PendingFileRenameOperations` do not block installation.
+- **`0x80073D02` / files in use**: close all ChatGPT / Codex windows and tray processes, then retry.
+- **`0x80073D06` / a higher version is already installed**: to install an older version, check the in-place downgrade option or add `--allow-downgrade` in the CLI; if the system does not support in-place downgrade (`DEPLOY_DOWNGRADE_UNSUPPORTED`), uninstall first and then install.
+- **`DEPLOY_UNVERIFIED` / package not found after deployment**: Windows reported a successful deployment but `OpenAI.Codex` could not be queried afterwards; reboot and retry, and check the install log under `log/`.
+- **`0x80073CF9` / not enough space on the system or target drive**: the target fixed NTFS partition needs at least `3 GiB` (`3,221,225,472` bytes) free.
+- **Running from read-only media**: when the directory containing `ChatGPT-Offline.exe` is not writable, `pkg/` is still read from next to the executable, and logs and config are written to `%TEMP%\ChatGPT-Offline\` automatically.
 
 ---
 
-## 仓库架构
+## Repository layout
 
 ```text
 ├── crates/
-│   ├── chatgpt-core/   # 纯 Rust 领域逻辑（便携路径、MSIX 解析与信任策略、下载器、状态机、错误码）
-│   └── chatgpt-win/    # Windows 原生 WinRT/Win32 适配层与 SDDL 命名管道 UAC 提权 Worker
-├── src-tauri/          # Tauri 2 桌面宿主、IPC 命令与 clap CLI 入口
-├── ui/                 # React 19 + TypeScript + Tailwind v4 桌面工作台前端（零外链离线 CSP）
-└── .github/workflows/  # Windows x64 / arm64 自动测试与便携包构建发布流水线
+│   ├── chatgpt-core/   # Pure Rust domain logic (portable paths, MSIX parsing and trust policy, downloader, state machine, error codes)
+│   └── chatgpt-win/    # Native Windows WinRT/Win32 adapter layer and SDDL named pipe UAC elevation worker
+├── src-tauri/          # Tauri 2 desktop host, IPC commands and clap CLI entry point
+├── ui/                 # React 19 + TypeScript + Tailwind v4 desktop workbench frontend (offline CSP with no external links)
+└── .github/workflows/  # Windows x64 / arm64 automated test and portable package build/release pipeline
 ```
 
 ---
 
-## 从源码构建
+## Build from source
 
-环境要求：Windows 10 (19041+) / Windows 11、Rust 1.85+（MSVC 工具链）、Node.js 22+。
+Requirements: Windows 10 (19041+) / Windows 11, Rust 1.85+ (MSVC toolchain), Node.js 22+.
 
 ```powershell
-# 1. 构建前端静态资源
+# 1. Build the frontend static assets
 cd ui
 npm ci
 npm run build
 cd ..
 
-# 2. 运行 Rust 单元测试与契约测试
+# 2. Run the Rust unit and contract tests
 cargo test --workspace --locked
 
-# 3. 构建单文件便携版可执行文件（x64）
+# 3. Build the single-file portable executable (x64)
 cargo build --release --locked --target x86_64-pc-windows-msvc -p chatgpt-offline
-# 产物位于: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
+# Output: target\x86_64-pc-windows-msvc\release\ChatGPT-Offline.exe
 ```
 
-> 说明：`src-tauri/Cargo.toml` 默认启用 `custom-protocol` 特性以将 `ui/dist` 静态资源内嵌进单文件便携版（因此需先执行 `npm --prefix ui run build`）。若在本地调试前端热更新，可先启动 `npm --prefix ui run dev`，再用 `cargo run -p chatgpt-offline --no-default-features` 连接 `http://localhost:1420`。
+> Note: `src-tauri/Cargo.toml` enables the `custom-protocol` feature by default to embed the `ui/dist` static assets into the single-file portable build (so run `npm --prefix ui run build` first). To debug with frontend hot reload locally, start `npm --prefix ui run dev`, then use `cargo run -p chatgpt-offline --no-default-features` to connect to `http://localhost:1420`.
 >
-> 图标：修改 `src-tauri/icons/source/*.svg` 后，执行 `npm --prefix ui run icons` 重新生成 `src-tauri/icons/*`（PNG 与 ICO），再重新构建。
+> Icons: after editing `src-tauri/icons/source/*.svg`, run `npm --prefix ui run icons` to regenerate `src-tauri/icons/*` (PNG and ICO), then rebuild.
 
 ---
 
-## 许可证
+## License
 
-详见 [LICENSE](LICENSE)。
+See [LICENSE](LICENSE).
