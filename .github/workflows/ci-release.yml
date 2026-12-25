@@ -80,6 +80,10 @@ jobs:
             Copy-Item "README.md" "$stage/README.md"
             Copy-Item "README.zh.md" "$stage/README.zh.md"
             Copy-Item "LICENSE" "$stage/LICENSE"
+            # The READMEs reference their images by these relative paths.
+            New-Item -ItemType Directory -Force -Path "$stage/docs", "$stage/src-tauri/icons/source" | Out-Null
+            Copy-Item -Recurse "docs/screenshots" "$stage/docs/screenshots"
+            Copy-Item "src-tauri/icons/source/app-icon.svg" "$stage/src-tauri/icons/source/app-icon.svg"
 
             $zipPath = Join-Path (Resolve-Path dist) "chatgpt-offline_${version}_windows_$($arch.name).zip"
             [System.IO.Compression.ZipFile]::CreateFromDirectory(
