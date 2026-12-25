@@ -1,5 +1,5 @@
 // Checks docs/releases/<tag>.md against the release notes template.
-// The release title is the tag itself, so the notes start directly with a "## " section.
+// The release title is "<tag> — <publish date>", so the notes start directly with a "## " section.
 // Template: https://githubstart.com/zh-Hans/guides/github-release-notes-template/
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10,7 +10,7 @@ const SECTIONS = ['重点变化', '升级', '破坏性变更', '修复', '已知
 export function checkReleaseNotes(notes, tag) {
   const fail = (reason) => { throw new Error(`Release notes for ${tag}: ${reason}`); };
   const [preamble, ...parts] = notes.replaceAll('\r\n', '\n').trim().split(/^## /m);
-  if (preamble) fail('must start with a "## " section; the version belongs in the release title');
+  if (preamble) fail('must start with a "## " section; the version and date belong in the release title');
   const names = parts.map((part) => part.split('\n', 1)[0].trim());
   const ordered = SECTIONS.filter((name) => names.includes(name));
   if (names.length < 2 || names.at(-1) !== '贡献者' || names.join() !== ordered.join()) {

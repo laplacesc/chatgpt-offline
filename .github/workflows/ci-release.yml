@@ -88,9 +88,10 @@ jobs:
             Remove-Item -Recurse -Force $stage
           }
 
-          Get-FileHash dist/*.zip -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Set-Content -Encoding utf8 "dist/chatgpt-offline_${version}_checksums.txt"
+          # LF line endings: sha256sum -c reads a CR as part of the file name.
+          $sums = Get-FileHash dist/*.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)`n" }
+          Set-Content -NoNewline -Encoding utf8 "dist/chatgpt-offline_${version}_checksums.txt" (-join $sums)
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -98,10 +99,17 @@ jobs:
           name: chatgpt-offline-portable
           path: dist/*
 
+      - name: Compose release title
+        id: title
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        # CST-8 is UTC+8; Git Bash on Windows may lack named time zones.
+        run: echo "title=$GITHUB_REF_NAME — $(TZ=CST-8 date +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: ${{ github.ref_name }}
+          name: ${{ steps.title.outputs.title }}
           body_path: docs/releases/${{ github.ref_name }}.md
           files: dist/*
