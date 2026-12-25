@@ -45,12 +45,12 @@ No installation and no PowerShell execution policy setup: extract it to a USB dr
 
 ## Install
 
-Download the portable package for your architecture (`ChatGPT-Offline-win-x64.zip` or `ChatGPT-Offline-win-arm64.zip`) from [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases), check it against `SHA256SUMS.txt` and extract it. Using the GitHub CLI for x64:
+Download the portable package for your architecture (`chatgpt-offline_<version>_windows_amd64.zip` or `chatgpt-offline_<version>_windows_arm64.zip`) from [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases), check it against `chatgpt-offline_<version>_checksums.txt` and extract it. Using the GitHub CLI for x64:
 
 ```powershell
-gh release download --repo laplacesc/chatgpt-offline --pattern ChatGPT-Offline-win-x64.zip --pattern SHA256SUMS.txt
-Get-FileHash .\ChatGPT-Offline-win-x64.zip -Algorithm SHA256
-Expand-Archive .\ChatGPT-Offline-win-x64.zip -DestinationPath .\ChatGPT-Offline
+gh release download --repo laplacesc/chatgpt-offline --pattern 'chatgpt-offline_*_windows_amd64.zip' --pattern 'chatgpt-offline_*_checksums.txt'
+Get-FileHash .\chatgpt-offline_*_windows_amd64.zip -Algorithm SHA256
+Expand-Archive (Get-Item .\chatgpt-offline_*_windows_amd64.zip) -DestinationPath .\ChatGPT-Offline
 ```
 
 ### Build from source

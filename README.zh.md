@@ -45,12 +45,12 @@ ChatGPT Desktop 的 Windows 便携版离线安装与管理工具
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases) 下载对应架构的便携包（`ChatGPT-Offline-win-x64.zip` 或 `ChatGPT-Offline-win-arm64.zip`），用 `SHA256SUMS.txt` 校验后解压。以下为使用 GitHub CLI 获取 x64 版本：
+从 [GitHub Releases](https://github.com/laplacesc/chatgpt-offline/releases) 下载对应架构的便携包（`chatgpt-offline_<version>_windows_amd64.zip` 或 `chatgpt-offline_<version>_windows_arm64.zip`），用 `chatgpt-offline_<version>_checksums.txt` 校验后解压。以下为使用 GitHub CLI 获取 x64 版本：
 
 ```powershell
-gh release download --repo laplacesc/chatgpt-offline --pattern ChatGPT-Offline-win-x64.zip --pattern SHA256SUMS.txt
-Get-FileHash .\ChatGPT-Offline-win-x64.zip -Algorithm SHA256
-Expand-Archive .\ChatGPT-Offline-win-x64.zip -DestinationPath .\ChatGPT-Offline
+gh release download --repo laplacesc/chatgpt-offline --pattern 'chatgpt-offline_*_windows_amd64.zip' --pattern 'chatgpt-offline_*_checksums.txt'
+Get-FileHash .\chatgpt-offline_*_windows_amd64.zip -Algorithm SHA256
+Expand-Archive (Get-Item .\chatgpt-offline_*_windows_amd64.zip) -DestinationPath .\ChatGPT-Offline
 ```
 
 ### 从源码构建

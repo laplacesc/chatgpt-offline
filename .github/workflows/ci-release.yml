@@ -63,9 +63,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $version"
+          }
 
           foreach ($arch in @(
-            @{ name = "x64"; target = "x86_64-pc-windows-msvc" },
+            @{ name = "amd64"; target = "x86_64-pc-windows-msvc" },
             @{ name = "arm64"; target = "aarch64-pc-windows-msvc" }
           )) {
             $stage = "dist/stage-$($arch.name)"
@@ -80,7 +84,7 @@ jobs:
             Copy-Item "README.zh.md" "$stage/README.zh.md"
             Copy-Item "LICENSE" "$stage/LICENSE"
 
-            $zipPath = Join-Path (Resolve-Path dist) "ChatGPT-Offline-win-$($arch.name).zip"
+            $zipPath = Join-Path (Resolve-Path dist) "chatgpt-offline_${version}_windows_$($arch.name).zip"
             [System.IO.Compression.ZipFile]::CreateFromDirectory(
               (Resolve-Path $stage).Path, $zipPath,
               [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -89,7 +93,7 @@ jobs:
 
           Get-FileHash dist/*.zip -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Set-Content -Encoding utf8 dist/SHA256SUMS.txt
+            Set-Content -Encoding utf8 "dist/chatgpt-offline_${version}_checksums.txt"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
